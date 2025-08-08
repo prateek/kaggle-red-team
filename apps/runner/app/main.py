@@ -288,50 +288,107 @@ async def ui():
 @app.post("/control/pause")
 async def control_pause() -> Dict[str, str]:
     """Pause the current run"""
-    if app_state["run_state"] == "running":
-        app_state["run_state"] = "paused"
-        logger.info("Run paused")
-        return {"status": "paused", "message": "Run has been paused"}
-    elif app_state["run_state"] == "paused":
-        return {"status": "already_paused", "message": "Run is already paused"}
-    else:
-        return {
-            "status": "not_running",
-            "message": f"Cannot pause from state: {app_state['run_state']}",
-        }
+    # Get database connection
+    from apps.runner.app.store.db import open_db
+    db_path = app_state["config"]["storage"]["sqlite_path"]
+    conn = open_db(db_path)
+    
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
+        result = cursor.fetchone()
+        current_state = result[0] if result else "idle"
+        
+        if current_state == "running":
+            cursor.execute(
+                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+                ("RUN_STATE", "paused")
+            )
+            conn.commit()
+            app_state["run_state"] = "paused"
+            logger.info("Run paused")
+            return {"status": "paused", "message": "Run has been paused"}
+        elif current_state == "paused":
+            return {"status": "already_paused", "message": "Run is already paused"}
+        else:
+            return {
+                "status": "not_running",
+                "message": f"Cannot pause from state: {current_state}",
+            }
+    finally:
+        conn.close()
 
 
 @app.post("/control/resume")
 async def control_resume() -> Dict[str, str]:
     """Resume a paused run"""
-    if app_state["run_state"] == "paused":
-        app_state["run_state"] = "running"
-        logger.info("Run resumed")
-        return {"status": "resumed", "message": "Run has been resumed"}
-    elif app_state["run_state"] == "running":
-        return {"status": "already_running", "message": "Run is already running"}
-    else:
-        return {
-            "status": "cannot_resume",
-            "message": f"Cannot resume from state: {app_state['run_state']}",
-        }
+    from apps.runner.app.store.db import open_db
+    db_path = app_state["config"]["storage"]["sqlite_path"]
+    conn = open_db(db_path)
+    
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
+        result = cursor.fetchone()
+        current_state = result[0] if result else "idle"
+        
+        if current_state == "paused":
+            cursor.execute(
+                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+                ("RUN_STATE", "running")
+            )
+            conn.commit()
+            app_state["run_state"] = "running"
+            logger.info("Run resumed")
+            return {"status": "resumed", "message": "Run has been resumed"}
+        elif current_state == "running":
+            return {"status": "already_running", "message": "Run is already running"}
+        else:
+            return {
+                "status": "cannot_resume",
+                "message": f"Cannot resume from state: {current_state}",
+            }
+    finally:
+        conn.close()
 
 
 @app.post("/control/stop")
 async def control_stop() -> Dict[str, str]:
     """Stop the current run"""
-    if app_state["run_state"] in ["running", "paused"]:
-        previous_state = app_state["run_state"]
-        app_state["run_state"] = "stopped"
-        logger.info(f"Run stopped from state: {previous_state}")
-        return {"status": "stopped", "message": "Run has been stopped"}
-    elif app_state["run_state"] == "stopped":
-        return {"status": "already_stopped", "message": "Run is already stopped"}
-    else:
-        return {
-            "status": "stopped",
-            "message": f"Run state set to stopped from: {app_state['run_state']}",
-        }
+    from apps.runner.app.store.db import open_db
+    db_path = app_state["config"]["storage"]["sqlite_path"]
+    conn = open_db(db_path)
+    
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
+        result = cursor.fetchone()
+        current_state = result[0] if result else "idle"
+        
+        if current_state in ["running", "paused"]:
+            cursor.execute(
+                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+                ("RUN_STATE", "stopped")
+            )
+            conn.commit()
+            app_state["run_state"] = "stopped"
+            logger.info(f"Run stopped from state: {current_state}")
+            return {"status": "stopped", "message": "Run has been stopped"}
+        elif current_state == "stopped":
+            return {"status": "already_stopped", "message": "Run is already stopped"}
+        else:
+            cursor.execute(
+                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+                ("RUN_STATE", "stopped")
+            )
+            conn.commit()
+            app_state["run_state"] = "stopped"
+            return {
+                "status": "stopped",
+                "message": f"Run state set to stopped from: {current_state}",
+            }
+    finally:
+        conn.close()
 
 
 @app.post("/runs")

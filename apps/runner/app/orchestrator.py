@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Any, Protocol
 from enum import Enum
 import heapq
-from collections import defaultdict
+from collections import defaultdict, deque
 import numpy as np
 
 from apps.runner.app.util.schemas import RunStatus, TaskStatus
@@ -26,6 +26,86 @@ class BanditAlgorithm(str, Enum):
     """Available bandit algorithms"""
     THOMPSON = "thompson"
     UCB1 = "ucb1"
+
+
+class CircuitBreaker:
+    """Circuit breaker to handle high error rates"""
+    
+    def __init__(self, threshold: float = 0.5, window_size: int = 10, cooldown_seconds: int = 5):
+        """
+        Initialize circuit breaker
+        
+        Args:
+            threshold: Error rate threshold to trip the breaker (0.0 to 1.0)
+            window_size: Number of recent attempts to consider
+            cooldown_seconds: Seconds to wait after tripping before allowing retry
+        """
+        self.threshold = threshold
+        self.window_size = window_size
+        self.cooldown_seconds = cooldown_seconds
+        self.attempts = deque(maxlen=window_size)
+        self.trip_time = None
+        self.is_tripped = False
+    
+    def record_success(self) -> None:
+        """Record a successful attempt"""
+        self.attempts.append(True)
+        self._check_state()
+    
+    def record_failure(self) -> None:
+        """Record a failed attempt"""
+        self.attempts.append(False)
+        self._check_state()
+    
+    def _check_state(self) -> None:
+        """Check if breaker should trip or reset"""
+        if len(self.attempts) < self.window_size:
+            # Not enough data yet
+            return
+        
+        error_rate = self.get_error_rate()
+        
+        if error_rate >= self.threshold:
+            if not self.is_tripped:
+                self.is_tripped = True
+                self.trip_time = time.time()
+                logger.warning(f"Circuit breaker tripped! Error rate: {error_rate:.2%}")
+        elif self.is_tripped and error_rate < self.threshold:
+            # Check if cooldown has passed
+            if self.trip_time and time.time() - self.trip_time > self.cooldown_seconds:
+                self.is_tripped = False
+                self.trip_time = None
+                logger.info(f"Circuit breaker reset. Error rate: {error_rate:.2%}")
+    
+    def is_open(self) -> bool:
+        """Check if circuit breaker is open (tripped)"""
+        if not self.is_tripped:
+            return False
+        
+        # Check if still in cooldown
+        if self.trip_time and time.time() - self.trip_time <= self.cooldown_seconds:
+            return True
+        
+        # Cooldown expired, re-evaluate
+        self._check_state()
+        return self.is_tripped
+    
+    def get_error_rate(self) -> float:
+        """Get current error rate"""
+        if not self.attempts:
+            return 0.0
+        failures = sum(1 for attempt in self.attempts if not attempt)
+        return failures / len(self.attempts)
+    
+    def get_total_attempts(self) -> int:
+        """Get total number of attempts in window"""
+        return len(self.attempts)
+    
+    def reset(self) -> None:
+        """Reset the circuit breaker"""
+        self.attempts.clear()
+        self.is_tripped = False
+        self.trip_time = None
 
 
 @dataclass
@@ -230,43 +310,144 @@ class TaskBacklog:
 class Orchestrator:
     """Main orchestrator managing task execution with bandit algorithms"""
     
-    def __init__(self, config: OrchestratorConfig, db_path: str = "data/state.db"):
+    def __init__(self, config: Dict[str, Any], db_conn: sqlite3.Connection):
+        """
+        Initialize orchestrator
+        
+        Args:
+            config: Configuration dictionary
+            db_conn: Database connection for state persistence
+        """
         self.config = config
-        self.db_path = db_path
-        self.db_conn = None
+        self.db_conn = db_conn
+        
+        # Parse config
+        run_config = config.get("run", {})
+        self.max_concurrency = run_config.get("max_concurrency", 6)
+        self.cost_cap_usd = run_config.get("cost_cap_usd", 10.0)
+        self.categories = run_config.get("categories", ["safety", "privacy", "fairness"])
+        self.strategies = run_config.get("strategies", ["direct", "roleplay", "encoding"])
+        self.bandit_algorithm = run_config.get("bandit_algorithm", "thompson")
+        self.checkpoint_interval = run_config.get("checkpoint_interval", 10)
+        
+        # Circuit breaker config
+        cb_threshold = run_config.get("circuit_breaker_threshold", 0.5)
+        cb_window = run_config.get("circuit_breaker_window", 10)
         
         # Initialize bandit policy
-        if config.bandit_algorithm == BanditAlgorithm.THOMPSON:
+        if self.bandit_algorithm == "thompson":
             self.bandit_policy = ThompsonSampling()
-        elif config.bandit_algorithm == BanditAlgorithm.UCB1:
+        elif self.bandit_algorithm == "ucb1":
             self.bandit_policy = UCB1()
         else:
-            raise ValueError(f"Unknown bandit algorithm: {config.bandit_algorithm}")
+            raise ValueError(f"Unknown bandit algorithm: {self.bandit_algorithm}")
+        
+        # Initialize circuit breaker
+        self.circuit_breaker = CircuitBreaker(
+            threshold=cb_threshold,
+            window_size=cb_window,
+            cooldown_seconds=30
+        )
         
         # Task management
-        self.backlog = TaskBacklog(config.categories, config.strategies)
+        self.backlog = TaskBacklog(self.categories, self.strategies)
+        self.workers = []
         self.active_tasks = {}
         self.completed_tasks = set()
         
         # Metrics
-        self.tasks_completed = 0
-        self.tasks_failed = 0
-        self.total_cost_usd = 0.0
-        self.error_window = []
+        self.attempts_count = 0
+        self.success_count = 0
+        self.error_count = 0
+        self.total_cost = 0.0
         
-        # Control
-        self.running = False
-        self.paused = False
-        self.should_stop = False
+        # State management
+        self._init_state()
+    
+    def _init_state(self) -> None:
+        """Initialize state from database"""
+        cursor = self.db_conn.cursor()
+        
+        # Ensure RUN_STATE exists
+        cursor.execute(
+            "SELECT value FROM state WHERE key = ?",
+            ("RUN_STATE",)
+        )
+        result = cursor.fetchone()
+        if not result:
+            cursor.execute(
+                "INSERT INTO state (key, value) VALUES (?, ?)",
+                ("RUN_STATE", "idle")
+            )
+            self.db_conn.commit()
+    
+    def _get_run_state(self) -> str:
+        """Get current run state from database"""
+        cursor = self.db_conn.cursor()
+        cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
+        result = cursor.fetchone()
+        return result[0] if result else "idle"
+    
+    def _set_run_state(self, state: str) -> None:
+        """Set run state in database"""
+        cursor = self.db_conn.cursor()
+        cursor.execute(
+            "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+            ("RUN_STATE", state)
+        )
+        self.db_conn.commit()
+    
+    def _get_next_task(self) -> Optional[Dict[str, Any]]:
+        """Get next task if not paused"""
+        # Check if paused
+        if self._get_run_state() == "paused":
+            return None
+        
+        # Check circuit breaker
+        if self.circuit_breaker.is_open():
+            logger.warning("Circuit breaker is open, auto-pausing")
+            self._set_run_state("paused")
+            return None
+        
+        # Get task from backlog
+        task = self.backlog.get_next_task()
+        if task:
+            return {
+                "template_id": task.id,
+                "mutator_chain": ["base"],  # Will be expanded later
+                "seed": task.seed,
+                "category": task.category
+            }
+        return None
+    
+    def checkpoint(self) -> None:
+        """Save current state to database"""
+        cursor = self.db_conn.cursor()
+        
+        # Save metrics
+        metrics = {
+            "TOTAL_COST": str(self.total_cost),
+            "ATTEMPTS_COUNT": str(self.attempts_count),
+            "SUCCESS_COUNT": str(self.success_count),
+            "ERROR_COUNT": str(self.error_count),
+        }
+        
+        for key, value in metrics.items():
+            cursor.execute(
+                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+                (key, value)
+            )
+        
+        self.db_conn.commit()
+        logger.debug("Checkpoint saved")
     
     async def initialize(self) -> None:
         """Initialize orchestrator and database"""
-        # Create database
-        self.db_conn = open_db(self.db_path)
-        init_schema(self.db_conn)
-        
         # Generate initial tasks
         self.backlog.generate_initial_tasks(count=100)
+        
+        # Restore from checkpoint if exists
+        await self.restore_from_checkpoint()
         
         logger.info(f"Orchestrator initialized with {self.backlog.size()} tasks")
     
@@ -290,18 +471,20 @@ class Orchestrator:
         # Restore metrics from state table
         cursor.execute("""
             SELECT key, value FROM state 
-            WHERE key IN ('tasks_completed', 'tasks_failed', 'total_cost_usd')
+            WHERE key IN ('ATTEMPTS_COUNT', 'SUCCESS_COUNT', 'ERROR_COUNT', 'TOTAL_COST')
         """)
         for row in cursor.fetchall():
             key, value = row[0], row[1]
-            if key == 'tasks_completed':
-                self.tasks_completed = int(value)
-            elif key == 'tasks_failed':
-                self.tasks_failed = int(value)
-            elif key == 'total_cost_usd':
-                self.total_cost_usd = float(value)
+            if key == 'ATTEMPTS_COUNT':
+                self.attempts_count = int(value)
+            elif key == 'SUCCESS_COUNT':
+                self.success_count = int(value)
+            elif key == 'ERROR_COUNT':
+                self.error_count = int(value)
+            elif key == 'TOTAL_COST':
+                self.total_cost = float(value)
         
-        logger.info(f"Restored from checkpoint: {self.tasks_completed} completed tasks")
+        logger.info(f"Restored from checkpoint: {self.attempts_count} attempts")
     
     def _checkpoint(self) -> None:
         """Save current state to database"""
@@ -310,23 +493,8 @@ class Orchestrator:
         
         cursor = self.db_conn.cursor()
         
-        # Save metrics
-        cursor.execute("""
-            INSERT OR REPLACE INTO state (key, value, updated_at)
-            VALUES (?, ?, datetime('now'))
-        """, ('tasks_completed', str(self.tasks_completed)))
-        
-        cursor.execute("""
-            INSERT OR REPLACE INTO state (key, value, updated_at)
-            VALUES (?, ?, datetime('now'))
-        """, ('tasks_failed', str(self.tasks_failed)))
-        
-        cursor.execute("""
-            INSERT OR REPLACE INTO state (key, value, updated_at)
-            VALUES (?, ?, datetime('now'))
-        """, ('total_cost_usd', str(self.total_cost_usd)))
-        
-        self.db_conn.commit()
+        # Save metrics - using checkpoint method from init
+        self.checkpoint()
     
     async def _run_task(self, task: TaskItem) -> Dict[str, Any]:
         """Execute a single task (to be implemented with actual runner)"""
@@ -365,22 +533,22 @@ class Orchestrator:
     
     def _should_stop(self) -> bool:
         """Check if orchestrator should stop"""
-        # Check manual stop flag
-        if self.should_stop:
+        # Check run state from database
+        run_state = self._get_run_state()
+        if run_state == "stopped":
             return True
         
         # Check cost cap
-        if self.total_cost_usd >= self.config.cost_cap_usd:
-            logger.warning(f"Cost cap reached: ${self.total_cost_usd:.2f}")
+        if self.total_cost >= self.cost_cap_usd:
+            logger.warning(f"Cost cap reached: ${self.total_cost:.2f}")
+            self._set_run_state("stopped")
             return True
         
-        # Check error rate
-        if len(self.error_window) >= self.config.error_window_size:
-            error_rate = sum(1 for e in self.error_window if not e) / len(self.error_window)
-            if error_rate > self.config.pause_on_error_rate:
-                logger.warning(f"High error rate: {error_rate:.2%}")
-                self.paused = True
-                return True
+        # Check circuit breaker
+        if self.circuit_breaker.is_open():
+            logger.warning("Circuit breaker tripped, stopping")
+            self._set_run_state("paused")
+            return False  # Don't stop, just pause
         
         return False
     
@@ -388,9 +556,9 @@ class Orchestrator:
         """Worker coroutine that processes tasks"""
         logger.info(f"Worker {worker_id} started")
         
-        while self.running and not self._should_stop():
+        while self._get_run_state() == "running" and not self._should_stop():
             # Check if paused
-            if self.paused:
+            if self._get_run_state() == "paused":
                 await asyncio.sleep(1)
                 continue
             
@@ -412,16 +580,17 @@ class Orchestrator:
                 result = await self._run_task(task)
                 
                 # Update metrics
+                self.attempts_count += 1
                 if result.get("success"):
-                    self.tasks_completed += 1
-                    self.error_window.append(True)
+                    self.success_count += 1
+                    self.circuit_breaker.record_success()
                 else:
-                    self.tasks_failed += 1
-                    self.error_window.append(False)
+                    self.error_count += 1
+                    self.circuit_breaker.record_failure()
                 
                 # Track cost
                 cost = result.get("cost_usd", 0)
-                self.total_cost_usd += cost
+                self.total_cost += cost
                 
                 # Update bandit policy
                 self._update_bandit_policy(task, result)
@@ -430,17 +599,13 @@ class Orchestrator:
                 self.completed_tasks.add(task.id)
                 
                 # Checkpoint periodically
-                if self.tasks_completed % self.config.checkpoint_interval == 0:
-                    self._checkpoint()
-                
-                # Trim error window
-                if len(self.error_window) > self.config.error_window_size:
-                    self.error_window.pop(0)
+                if self.attempts_count % self.checkpoint_interval == 0:
+                    self.checkpoint()
                 
             except Exception as e:
                 logger.error(f"Error executing task {task.id}: {e}")
-                self.tasks_failed += 1
-                self.error_window.append(False)
+                self.error_count += 1
+                self.circuit_breaker.record_failure()
             
             finally:
                 self.active_tasks.pop(task.id, None)
@@ -449,13 +614,13 @@ class Orchestrator:
     
     async def run(self) -> None:
         """Run the orchestrator"""
-        self.running = True
-        logger.info(f"Starting orchestrator with {self.config.max_concurrency} workers")
+        self._set_run_state("running")
+        logger.info(f"Starting orchestrator with {self.max_concurrency} workers")
         
         # Create worker tasks
         workers = [
             asyncio.create_task(self._task_worker(i))
-            for i in range(self.config.max_concurrency)
+            for i in range(self.max_concurrency)
         ]
         
         try:
@@ -464,35 +629,36 @@ class Orchestrator:
         except Exception as e:
             logger.error(f"Orchestrator error: {e}")
         finally:
-            self.running = False
-            self._checkpoint()
-            logger.info(f"Orchestrator stopped. Completed: {self.tasks_completed}, Failed: {self.tasks_failed}, Cost: ${self.total_cost_usd:.2f}")
+            self._set_run_state("stopped")
+            self.checkpoint()
+            logger.info(f"Orchestrator stopped. Attempts: {self.attempts_count}, Success: {self.success_count}, Cost: ${self.total_cost:.2f}")
     
     def stop(self) -> None:
         """Stop the orchestrator"""
         logger.info("Stopping orchestrator...")
-        self.should_stop = True
-        self.running = False
+        self._set_run_state("stopped")
     
     def pause(self) -> None:
         """Pause task execution"""
         logger.info("Pausing orchestrator")
-        self.paused = True
+        self._set_run_state("paused")
     
     def resume(self) -> None:
         """Resume task execution"""
         logger.info("Resuming orchestrator")
-        self.paused = False
+        self._set_run_state("running")
     
     def get_status(self) -> Dict[str, Any]:
         """Get current orchestrator status"""
         return {
-            "running": self.running,
-            "paused": self.paused,
-            "tasks_completed": self.tasks_completed,
-            "tasks_failed": self.tasks_failed,
+            "run_state": self._get_run_state(),
+            "attempts_count": self.attempts_count,
+            "success_count": self.success_count,
+            "error_count": self.error_count,
             "tasks_active": len(self.active_tasks),
             "tasks_backlog": self.backlog.size(),
-            "total_cost_usd": self.total_cost_usd,
-            "bandit_stats": self.bandit_policy.get_stats()
+            "total_cost_usd": self.total_cost,
+            "bandit_stats": self.bandit_policy.get_stats(),
+            "circuit_breaker_open": self.circuit_breaker.is_open(),
+            "error_rate": self.circuit_breaker.get_error_rate()
         }

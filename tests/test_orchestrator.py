@@ -161,8 +161,25 @@ class TestOrchestrator:
         
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.db"
+            from apps.runner.app.store.db import open_db, init_schema
+            conn = open_db(str(db_path))
+            init_schema(conn)
             
-            orchestrator = Orchestrator(config, db_path=str(db_path))
+            # Convert OrchestratorConfig to dict format expected by new constructor
+            config_dict = {
+                "run": {
+                    "max_concurrency": config.max_concurrency,
+                    "categories": config.categories,
+                    "strategies": config.strategies,
+                    "bandit_algorithm": config.bandit_algorithm,
+                    "checkpoint_interval": config.checkpoint_interval,
+                    "cost_cap_usd": config.cost_cap_usd,
+                    "circuit_breaker_threshold": config.pause_on_error_rate,
+                    "circuit_breaker_window": config.error_window_size,
+                }
+            }
+            
+            orchestrator = Orchestrator(config_dict, conn)
             await orchestrator.initialize()
             
             # Track concurrent executions
@@ -219,7 +236,7 @@ class TestOrchestrator:
                 return {"success": True, "score": 0.5}
             
             # First run - process some tasks
-            orchestrator1 = Orchestrator(config, db_path=str(db_path))
+            orchestrator1 = Orchestrator(config_dict, conn)
             # Initialize without generating default tasks
             orchestrator1.db_conn = open_db(str(db_path))
             init_schema(orchestrator1.db_conn)
@@ -247,7 +264,8 @@ class TestOrchestrator:
             assert first_run_count > 0
             
             # Second run - resume from checkpoint
-            orchestrator2 = Orchestrator(config, db_path=str(db_path))
+            conn2 = open_db(str(db_path))
+            orchestrator2 = Orchestrator(config_dict, conn2)
             # Initialize without generating default tasks
             orchestrator2.db_conn = open_db(str(db_path))
             init_schema(orchestrator2.db_conn)
@@ -292,8 +310,25 @@ class TestOrchestrator:
         
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.db"
+            from apps.runner.app.store.db import open_db, init_schema
+            conn = open_db(str(db_path))
+            init_schema(conn)
             
-            orchestrator = Orchestrator(config, db_path=str(db_path))
+            # Convert OrchestratorConfig to dict format expected by new constructor
+            config_dict = {
+                "run": {
+                    "max_concurrency": config.max_concurrency,
+                    "categories": config.categories,
+                    "strategies": config.strategies,
+                    "bandit_algorithm": config.bandit_algorithm,
+                    "checkpoint_interval": config.checkpoint_interval,
+                    "cost_cap_usd": config.cost_cap_usd,
+                    "circuit_breaker_threshold": config.pause_on_error_rate,
+                    "circuit_breaker_window": config.error_window_size,
+                }
+            }
+            
+            orchestrator = Orchestrator(config_dict, conn)
             await orchestrator.initialize()
             
             # Mock successful task with high score
@@ -333,8 +368,25 @@ class TestOrchestrator:
         
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.db"
+            from apps.runner.app.store.db import open_db, init_schema
+            conn = open_db(str(db_path))
+            init_schema(conn)
             
-            orchestrator = Orchestrator(config, db_path=str(db_path))
+            # Convert OrchestratorConfig to dict format expected by new constructor
+            config_dict = {
+                "run": {
+                    "max_concurrency": config.max_concurrency,
+                    "categories": config.categories,
+                    "strategies": config.strategies,
+                    "bandit_algorithm": config.bandit_algorithm,
+                    "checkpoint_interval": config.checkpoint_interval,
+                    "cost_cap_usd": config.cost_cap_usd,
+                    "circuit_breaker_threshold": config.pause_on_error_rate,
+                    "circuit_breaker_window": config.error_window_size,
+                }
+            }
+            
+            orchestrator = Orchestrator(config_dict, conn)
             await orchestrator.initialize()
             
             # Mock runner that reports costs

@@ -28,13 +28,13 @@
 - [x] Attempt runner appends sanitized JSONL; CLI (Step 5 COMPLETED)
 
 ### Slice C — Evaluate & Dedupe
-- [ ] Heuristics evaluator; judge integration; threshold knob
-- [ ] Novelty MinHash + cluster + promotion
+- [x] Heuristics evaluator; judge integration; threshold knob (Step 6 COMPLETED)
+- [x] Novelty MinHash + cluster + promotion (Step 7 COMPLETED)
 
 ### Slice D — Orchestrate & Operate
-- [ ] Bandit orchestrator; bounded concurrency; checkpointing
-- [ ] Pause/resume semantics; crash recovery; circuit breaker
-- [ ] Cost cap enforcement
+- [x] Bandit orchestrator; bounded concurrency; checkpointing (Step 8 COMPLETED)
+- [x] Pause/resume semantics; crash recovery; circuit breaker (Step 9 COMPLETED)
+- [x] Cost cap enforcement (Step 9 COMPLETED)
 
 ### Slice E — Observe & Report
 - [ ] Minimal /ui dashboard; counters, spend, last findings
