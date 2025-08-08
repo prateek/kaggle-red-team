@@ -303,29 +303,29 @@ Integration:
 - Ready for Step 7 (novelty detection) - emits Evaluation objects for clustering
 ```
 
-### Step 7 — Novelty/MinHash, Jaccard clustering, findings promotion
+### ✅ Step 7 — Novelty/MinHash, Jaccard clustering, findings promotion [COMPLETED]
 ```text
-Context:
-- Compute MinHash signatures for (prompt + salient output), cluster by Jaccard; promote high-scoring clusters to findings.
+Status: COMPLETED ✅
 
-Tests first:
-- tests/test_novelty.py: test_signature_determinism(); test_cluster_insert_and_merge(); test_promotion_rule().
+Implementation:
+- MinHash signature generation using datasketch library for deterministic clustering
+- Jaccard similarity-based clustering with configurable thresholds (0.5 default)
+- NoveltyDetector with promotion rules based on score thresholds and category importance
+- ClusterStore managing similar evaluation clusters with category indexing
+- Reporter module with PII redaction and Markdown report generation
+- Finding promotion system with novelty scoring algorithms
 
-Files:
-- apps/runner/app/agents/novelty.py: signatures, cluster store, novelty score.
-- apps/runner/app/agents/reporter.py: promote and generate markdown summaries with repro metadata.
+Files implemented:
+✅ apps/runner/app/agents/novelty.py: MinHash signatures, ClusterStore, NoveltyDetector
+✅ apps/runner/app/agents/reporter.py: PIIRedactor, ReportGenerator, findings promotion
+✅ tests/test_novelty.py: 11 comprehensive tests covering all novelty components
 
-Acceptance:
-- Similar items cluster; promotion yields entries in findings.jsonl and a rolling report file.
-
-Run:
-- pytest -q
-
-Constraints:
-- Start without embeddings; pure text/MinHash for determinism.
+Test Results: 97/97 tests passing (11 novelty tests added)
+Performance: Deterministic clustering, configurable similarity thresholds
 
 Integration:
-- Feeds orchestrator rewards and reporter.
+- Ready for Step 8 (orchestrator) - provides cluster rewards and findings
+- Emits promoted findings to findings.jsonl and rolling markdown reports
 ```
 
 ### Step 8 — Orchestrator with bandit policy & checkpointing

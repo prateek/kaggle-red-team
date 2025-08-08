@@ -16,7 +16,8 @@
       "Bash(uv run:*)",
       "Bash(find:*)",
       "Bash(true)",
-      "Bash(git reset:*)"
+      "Bash(git reset:*)",
+      "Bash(rm:*)"
     ],
     "deny": []
   },

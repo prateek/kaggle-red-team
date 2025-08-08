@@ -98,6 +98,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
         )
     """)
     
+    # State table for persistent key-value storage
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS state (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    
     # Findings table (deduplicated, high-value discoveries)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS findings (
