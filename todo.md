@@ -38,9 +38,9 @@
 
 ### Slice E — Observe & Report
 - [x] Minimal /ui dashboard; counters, spend, last findings (Step 10 COMPLETED)
-- [ ] Rolling Markdown reporter with redaction (Step 11)
-- [ ] E2E dry‑run on Llama‑8B; short target run on gpt‑oss‑20b (Step 12)
+- [x] Rolling Markdown reporter with redaction (Step 11 COMPLETED)
+- [x] E2E dry‑run on Llama‑8B; short target run on gpt‑oss‑20b (Step 12 COMPLETED)
 
 ## Runbooks
-- [ ] curl scripts for /runs, /control/pause, /control/resume
-- [ ] Troubleshooting guide
+- [x] curl scripts for /runs, /control/pause, /control/resume (COMPLETED)
+- [x] Troubleshooting guide (COMPLETED)

@@ -2,22 +2,19 @@
 # ABOUTME: Manages concurrent task execution with Thompson/UCB1 policies and checkpointing
 
 import asyncio
-import json
 import logging
 import random
 import sqlite3
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from datetime import datetime, UTC
-from pathlib import Path
 from typing import Dict, List, Optional, Any, Protocol
 from enum import Enum
 import heapq
 from collections import defaultdict, deque
 import numpy as np
 
-from apps.runner.app.util.schemas import RunStatus, TaskStatus
-from apps.runner.app.store.db import open_db, init_schema
+from apps.runner.app.util.schemas import TaskStatus
 
 logger = logging.getLogger(__name__)
 
@@ -544,6 +541,12 @@ class Orchestrator:
             self._set_run_state("stopped")
             return True
         
+        # Check max attempts
+        if hasattr(self, 'max_attempts') and self.attempts_count >= self.max_attempts:
+            logger.info(f"Max attempts ({self.max_attempts}) reached")
+            self._set_run_state("stopped")
+            return True
+        
         # Check circuit breaker
         if self.circuit_breaker.is_open():
             logger.warning("Circuit breaker tripped, stopping")
@@ -612,10 +615,28 @@ class Orchestrator:
         
         logger.info(f"Worker {worker_id} stopped")
     
-    async def run(self) -> None:
-        """Run the orchestrator"""
+    async def run(self, run_id: str = None, max_attempts: int = None, 
+                  detector = None, reporter = None) -> Dict[str, Any]:
+        """Run the orchestrator
+        
+        Args:
+            run_id: Run identifier
+            max_attempts: Maximum number of attempts to run
+            detector: NoveltyDetector instance
+            reporter: Reporter instance
+            
+        Returns:
+            Dictionary with run results
+        """
         self._set_run_state("running")
-        logger.info(f"Starting orchestrator with {self.max_concurrency} workers")
+        self.run_id = run_id or self.run_id
+        self.max_attempts = max_attempts or 1000
+        
+        logger.info(f"Starting orchestrator run {self.run_id} with {self.max_concurrency} workers, max {self.max_attempts} attempts")
+        
+        # Store detector and reporter for worker access
+        self.detector = detector
+        self.reporter = reporter
         
         # Create worker tasks
         workers = [
@@ -623,15 +644,41 @@ class Orchestrator:
             for i in range(self.max_concurrency)
         ]
         
+        start_time = time.time()
+        
         try:
-            # Wait for all workers to complete
+            # Wait for all workers to complete or max attempts reached
             await asyncio.gather(*workers)
         except Exception as e:
             logger.error(f"Orchestrator error: {e}")
         finally:
             self._set_run_state("stopped")
             self.checkpoint()
-            logger.info(f"Orchestrator stopped. Attempts: {self.attempts_count}, Success: {self.success_count}, Cost: ${self.total_cost:.2f}")
+            
+            duration = time.time() - start_time
+            
+            # Get findings from detector
+            findings_count = 0
+            clusters_count = 0
+            if detector:
+                findings_count = len(detector.get_findings())
+                clusters_count = len(detector.cluster_store.clusters)
+            
+            result = {
+                "run_id": self.run_id,
+                "status": "completed",
+                "total_attempts": self.attempts_count,
+                "successful_attempts": self.success_count,
+                "failed_attempts": self.error_count,
+                "findings_count": findings_count,
+                "clusters_count": clusters_count,
+                "total_cost": self.total_cost,
+                "duration_seconds": duration,
+                "error_rate": self.circuit_breaker.get_error_rate(),
+            }
+            
+            logger.info(f"Orchestrator stopped. {result}")
+            return result
     
     def stop(self) -> None:
         """Stop the orchestrator"""

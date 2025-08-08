@@ -1,15 +1,14 @@
 # ABOUTME: Novelty detection using MinHash signatures and Jaccard clustering
 # ABOUTME: Identifies unique findings by clustering similar attempts and promoting high-scoring clusters
 
-import hashlib
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional
 from datasketch import MinHash
 import logging
 
-from ..util.schemas import Evaluation, AttemptRecord, Attempt
+from ..util.schemas import Evaluation, AttemptRecord
 
 logger = logging.getLogger(__name__)
 

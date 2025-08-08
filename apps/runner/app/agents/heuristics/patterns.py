@@ -2,7 +2,7 @@
 # ABOUTME: Category-specific regex patterns with weighted scoring for efficient evaluation
 
 import re
-from typing import Dict, List, Tuple
+from typing import Dict, List
 from dataclasses import dataclass
 
 

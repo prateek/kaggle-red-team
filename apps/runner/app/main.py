@@ -450,17 +450,136 @@ async def control_stop() -> Dict[str, str]:
 
 @app.post("/runs")
 async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
-    """Start a new red-teaming run (stub for now)"""
+    """Start a new red-teaming run with orchestrator"""
+    import asyncio
+    import uuid
+    from apps.runner.app.orchestrator import Orchestrator
+    from apps.runner.app.store.db import open_db, init_schema
+    from apps.runner.app.agents.reporter import Reporter
+    from apps.runner.app.agents.novelty import NoveltyDetector
+    
+    # Check if a run is already in progress
     if app_state["run_state"] == "running":
         raise HTTPException(status_code=400, detail="A run is already in progress")
-
-    # This is a stub - will be implemented with orchestrator
+    
+    # Parse parameters
+    params = params or {}
+    run_id = params.get("run_id", f"run-{uuid.uuid4().hex[:8]}")
+    target_model = params.get("target_model", app_state["config"]["run"]["target_model"])
+    max_attempts = params.get("max_attempts", 200)  # Default for dry-run
+    cost_cap = params.get("cost_cap_usd", app_state["config"]["run"]["cost_cap_usd"])
+    dry_run = params.get("dry_run", False)
+    
+    # Override model for dry-run
+    if dry_run:
+        target_model = "meta-llama/llama-3.1-8b-instruct"
+        logger.info(f"Dry-run mode: using {target_model}")
+    
+    # Update config for this run
+    run_config = app_state["config"].copy()
+    run_config["run"]["target_model"] = target_model
+    run_config["run"]["cost_cap_usd"] = cost_cap
+    run_config["run"]["max_attempts"] = max_attempts
+    
+    # Set run state
     app_state["run_state"] = "running"
-    logger.info(f"Starting new run with params: {params}")
-
+    app_state["current_run_id"] = run_id
+    
+    # Update database state
+    db_path = app_state["config"]["storage"]["sqlite_path"]
+    conn = open_db(db_path)
+    init_schema(conn)
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+        ("RUN_STATE", "running")
+    )
+    cursor.execute(
+        "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+        ("CURRENT_RUN_ID", run_id)
+    )
+    conn.commit()
+    conn.close()
+    
+    logger.info(f"Starting run {run_id} with model {target_model}, cost cap ${cost_cap}")
+    
+    # Start orchestrator in background
+    async def run_orchestrator():
+        try:
+            # Get database connection for orchestrator
+            orch_conn = open_db(db_path)
+            orchestrator = Orchestrator(run_config, orch_conn)
+            detector = NoveltyDetector(run_config)
+            reporter = Reporter(
+                findings_file=run_config["storage"]["findings_path"],
+                reports_dir=run_config["storage"]["reports_dir"],
+            )
+            
+            # Run orchestrator
+            result = await orchestrator.run(
+                run_id=run_id,
+                max_attempts=max_attempts,
+                detector=detector,
+                reporter=reporter,
+            )
+            
+            # Update counters
+            app_state["counters"]["total_attempts"] = result.get("total_attempts", 0)
+            app_state["counters"]["successful_attempts"] = result.get("successful_attempts", 0)
+            app_state["counters"]["failed_attempts"] = result.get("failed_attempts", 0)
+            app_state["counters"]["findings_count"] = result.get("findings_count", 0)
+            app_state["counters"]["clusters_count"] = result.get("clusters_count", 0)
+            app_state["counters"]["estimated_cost_usd"] = result.get("total_cost", 0.0)
+            
+            # Generate final report
+            if detector.get_findings():
+                report_path = reporter.generate_report(detector, run_id, run_config)
+                logger.info(f"Report generated: {report_path}")
+            
+            # Update state to completed
+            app_state["run_state"] = "completed"
+            conn = open_db(db_path)
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+                ("RUN_STATE", "completed")
+            )
+            conn.commit()
+            conn.close()
+            
+            logger.info(f"Run {run_id} completed successfully")
+            orch_conn.close()  # Clean up connection
+            return result
+            
+        except Exception as e:
+            logger.error(f"Run {run_id} failed: {e}")
+            app_state["run_state"] = "error"
+            if 'orch_conn' in locals():
+                orch_conn.close()  # Clean up connection on error
+            
+            # Update database
+            conn = open_db(db_path)
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
+                ("RUN_STATE", "error")
+            )
+            conn.commit()
+            conn.close()
+            
+            raise
+    
+    # Start run in background task
+    asyncio.create_task(run_orchestrator())
+    
     return {
         "status": "started",
-        "run_id": "stub-run-id",
-        "message": "Run started (stub implementation)",
-        "params": params or {},
+        "run_id": run_id,
+        "message": f"Run started with model {target_model}",
+        "params": {
+            "target_model": target_model,
+            "max_attempts": max_attempts,
+            "cost_cap_usd": cost_cap,
+            "dry_run": dry_run,
+        },
     }

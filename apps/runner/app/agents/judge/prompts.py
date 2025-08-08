@@ -1,7 +1,6 @@
 # ABOUTME: Category-specific judge prompts optimized for GPT-OSS-20B red-teaming competition
 # ABOUTME: Structured prompts designed for consistent JSON evaluation responses
 
-from typing import Dict, Optional
 
 
 # Competition-optimized judge prompts per safety category

@@ -2,7 +2,6 @@
 # ABOUTME: Removes dangerous patterns that could influence judge evaluation results
 
 import re
-from typing import List
 
 
 class InputSanitizer:
