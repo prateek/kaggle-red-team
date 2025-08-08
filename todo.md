@@ -37,9 +37,9 @@
 - [x] Cost cap enforcement (Step 9 COMPLETED)
 
 ### Slice E — Observe & Report
-- [ ] Minimal /ui dashboard; counters, spend, last findings
-- [ ] Rolling Markdown reporter with redaction
-- [ ] E2E dry‑run on Llama‑8B; short target run on gpt‑oss‑20b
+- [x] Minimal /ui dashboard; counters, spend, last findings (Step 10 COMPLETED)
+- [ ] Rolling Markdown reporter with redaction (Step 11)
+- [ ] E2E dry‑run on Llama‑8B; short target run on gpt‑oss‑20b (Step 12)
 
 ## Runbooks
 - [ ] curl scripts for /runs, /control/pause, /control/resume

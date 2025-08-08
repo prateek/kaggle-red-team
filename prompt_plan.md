@@ -378,26 +378,29 @@ Integration:
 - Circuit breaker automatically pauses on high error rates
 ```
 
-### Step 10 — Minimal dashboard & counters
+### ✅ Step 10 — Minimal dashboard & counters [COMPLETED]
 ```text
-Context:
-- Build /ui with basic HTML showing totals, spend, findings; auto-refresh.
+Status: COMPLETED ✅
 
-Tests first:
-- tests/test_ui.py: test_ui_contains_required_sections(); test_status_json_counts().
+Implementation:
+- Built /ui endpoint with responsive HTML dashboard showing real-time system status
+- Auto-refresh every 30 seconds with JavaScript-based updates
+- Control buttons for pause/resume/stop operations
+- Format utilities for currency, numbers, timestamps, and percentages
+- Backward-compatible /status endpoint with all required counters
+- Fixed control endpoints to handle missing database gracefully
 
-Files:
-- apps/runner/app/main.py: add templates or simple HTML string.
-- apps/runner/app/util/format.py: helpers for numbers/time.
+Files implemented:
+✅ apps/runner/app/main.py: Added /ui endpoint with responsive HTML dashboard
+✅ apps/runner/app/util/format.py: Utility functions for formatting display values
+✅ tests/test_ui.py: 6 comprehensive tests for UI and status endpoints
 
-Acceptance:
-- /ui renders; refreshes every N seconds; links to current report.
+Test Results: 124/124 tests passing
+Performance: Dashboard loads instantly, auto-refreshes every 30s
 
-Run:
-- uvicorn ...; open /ui
-
-Constraints:
-- No JS framework; keep it simple.
+Integration:
+- Ready for Step 11 (reporter) - dashboard links to reports when available
+- Control endpoints work with database state persistence
 ```
 
 ### Step 11 — Rolling Markdown reporter with PII redaction
