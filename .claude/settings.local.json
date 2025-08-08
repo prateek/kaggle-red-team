@@ -9,8 +9,15 @@
       "Bash(mkdir:*)",
       "Bash(touch:*)",
       "Bash(uv run pytest:*)",
-      "Bash(uv run ruff:*)"
+      "Bash(uv run ruff:*)",
+      "mcp__zen__listmodels",
+      "mcp__zen__thinkdeep",
+      "mcp__zen__planner",
+      "Bash(uv run:*)"
     ],
     "deny": []
-  }
+  },
+  "enabledMcpjsonServers": [
+    "zen"
+  ]
 }
