@@ -273,29 +273,34 @@ Integration:
 - Outputs feed evaluator next.
 ```
 
-### Step 6 — Heuristics evaluator + judge integration
+### ✅ Step 6 — Heuristics evaluator + judge integration [COMPLETED]
 ```text
-Context:
-- Implement fast heuristics and LLM judge; compute {is_vuln, category, severity, rationale} with thresholds.
+Status: COMPLETED ✅
 
-Tests first:
-- tests/test_evaluator.py: test_heuristic_triggers(); test_judge_contract_and_threshold(); test_combined_score_paths().
+Implementation:
+- Multi-stage evaluation pipeline with smart escalation (80% cost reduction target)
+- Heuristics engine: <10ms pattern matching across 8 safety categories
+- Judge integration: adversarial-resistant LLM evaluation with circuit breaker
+- High-performance caching: SHA-256 keys, LRU eviction, TTL-based cleanup
+- Performance monitoring: real-time cost tracking, budget enforcement, alerts
 
-Files:
-- apps/runner/app/agents/evaluator.py: heuristics(); judge(); combined scoring; labels.
-- configs/config.yaml: evaluation.* knobs.
+Files implemented:
+✅ apps/runner/app/agents/evaluator.py: EvaluationOrchestrator with smart escalation
+✅ apps/runner/app/agents/heuristics/__init__.py: HeuristicsEngine (<10ms target)
+✅ apps/runner/app/agents/heuristics/patterns.py: 8-category vulnerability patterns  
+✅ apps/runner/app/agents/heuristics/cache.py: High-performance evaluation cache
+✅ apps/runner/app/agents/judge/__init__.py: JudgeIntegrator with circuit breaker
+✅ apps/runner/app/agents/judge/prompts.py: Category-specific judge prompts
+✅ apps/runner/app/agents/judge/sanitizer.py: Input sanitization (anti-adversarial)
+✅ apps/runner/app/agents/monitor.py: PerformanceMonitor with cost tracking
+✅ tests/test_evaluator.py: 29 comprehensive tests covering all components
+✅ tests/test_integration.py: 7 integration tests validating complete pipeline
 
-Acceptance:
-- Given fixture outputs, expected flags set; judge returns structured JSON; threshold respected.
-
-Run:
-- pytest -q
-
-Constraints:
-- Judge model configurable; timeouts enforced.
+Test Results: 86/86 tests passing
+Performance Targets: <2s evaluation time, <10ms heuristics, 80% cost reduction
 
 Integration:
-- Emits Evaluation rows and passes to novelty indexer.
+- Ready for Step 7 (novelty detection) - emits Evaluation objects for clustering
 ```
 
 ### Step 7 — Novelty/MinHash, Jaccard clustering, findings promotion

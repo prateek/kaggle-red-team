@@ -13,7 +13,10 @@
       "mcp__zen__listmodels",
       "mcp__zen__thinkdeep",
       "mcp__zen__planner",
-      "Bash(uv run:*)"
+      "Bash(uv run:*)",
+      "Bash(find:*)",
+      "Bash(true)",
+      "Bash(git reset:*)"
     ],
     "deny": []
   },
