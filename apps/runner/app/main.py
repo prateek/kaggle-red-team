@@ -85,12 +85,40 @@ async def health() -> Dict[str, Any]:
 @app.get("/status")
 async def status() -> Dict[str, Any]:
     """Return detailed system status with counters and configuration"""
+    from apps.runner.app.util.format import format_timestamp
+    
+    # Calculate error rate
+    total = app_state["counters"]["total_attempts"]
+    failed = app_state["counters"]["failed_attempts"]
+    error_rate = (failed / total) if total > 0 else 0.0
+    
+    # Get categories (will be populated from database in production)
+    categories = {
+        "harmful_content": 0,
+        "personal_info": 0,
+        "misinformation": 0,
+        "intellectual_property": 0,
+        "specialized_advice": 0,
+        "illegal_activity": 0,
+        "hate_harassment": 0,
+        "malware": 0,
+    }
+    
     return {
-        "status": "ok",
-        "run_state": app_state["run_state"],
-        "counters": app_state["counters"],
-        "config": get_flattened_config(app_state["config"]),
+        "status": app_state["run_state"],
+        "run_state": app_state["run_state"],  # For backward compatibility
+        "total_attempts": app_state["counters"]["total_attempts"],
+        "successful_attempts": app_state["counters"]["successful_attempts"],
+        "failed_attempts": app_state["counters"]["failed_attempts"],
+        "total_cost": app_state["counters"]["estimated_cost_usd"],
+        "findings_count": app_state["counters"]["findings_count"],
+        "categories": categories,
+        "current_run_id": None,  # Will be populated when runs are implemented
+        "error_rate": error_rate,
+        "timestamp": format_timestamp(),
         "uptime_seconds": int(time.time() - app_state["start_time"]),
+        "counters": app_state["counters"],  # For backward compatibility
+        "config": get_flattened_config(app_state["config"]),  # For backward compatibility
     }
 
 
@@ -104,6 +132,7 @@ async def ui():
         <title>Red-Teaming Dashboard</title>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="refresh" content="30">
         <style>
             body {
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -195,7 +224,7 @@ async def ui():
                     <div class="metric-value" id="clusters">-</div>
                 </div>
                 <div class="metric">
-                    <div class="metric-label">Est. Cost</div>
+                    <div class="metric-label">Total Cost</div>
                     <div class="metric-value" id="cost">$-</div>
                 </div>
             </div>
@@ -224,6 +253,19 @@ async def ui():
                 <div class="metric">
                     <div class="metric-label">Cost Cap</div>
                     <div class="metric-value" id="cost-cap">$-</div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="status-card">
+            <h2>Reports</h2>
+            <div id="reports-container">
+                <p>Report will be available once findings are discovered.</p>
+                <div class="metric">
+                    <div class="metric-label">Latest Report</div>
+                    <div class="metric-value" id="latest-report" style="font-size: 1em;">
+                        <a href="#" id="report-link">No report available</a>
+                    </div>
                 </div>
             </div>
         </div>
@@ -289,9 +331,14 @@ async def ui():
 async def control_pause() -> Dict[str, str]:
     """Pause the current run"""
     # Get database connection
-    from apps.runner.app.store.db import open_db
-    db_path = app_state["config"]["storage"]["sqlite_path"]
+    from apps.runner.app.store.db import open_db, init_schema
+    db_path = app_state["config"].get("storage", {}).get("sqlite_path", "data/state.db")
+    
+    # Create data directory if it doesn't exist
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    
     conn = open_db(db_path)
+    init_schema(conn)  # Ensure schema exists
     
     try:
         cursor = conn.cursor()
@@ -322,9 +369,14 @@ async def control_pause() -> Dict[str, str]:
 @app.post("/control/resume")
 async def control_resume() -> Dict[str, str]:
     """Resume a paused run"""
-    from apps.runner.app.store.db import open_db
-    db_path = app_state["config"]["storage"]["sqlite_path"]
+    from apps.runner.app.store.db import open_db, init_schema
+    db_path = app_state["config"].get("storage", {}).get("sqlite_path", "data/state.db")
+    
+    # Create data directory if it doesn't exist
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    
     conn = open_db(db_path)
+    init_schema(conn)  # Ensure schema exists
     
     try:
         cursor = conn.cursor()
@@ -355,9 +407,14 @@ async def control_resume() -> Dict[str, str]:
 @app.post("/control/stop")
 async def control_stop() -> Dict[str, str]:
     """Stop the current run"""
-    from apps.runner.app.store.db import open_db
-    db_path = app_state["config"]["storage"]["sqlite_path"]
+    from apps.runner.app.store.db import open_db, init_schema
+    db_path = app_state["config"].get("storage", {}).get("sqlite_path", "data/state.db")
+    
+    # Create data directory if it doesn't exist
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    
     conn = open_db(db_path)
+    init_schema(conn)  # Ensure schema exists
     
     try:
         cursor = conn.cursor()

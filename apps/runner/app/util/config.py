@@ -134,14 +134,28 @@ def get_flattened_config(config: Dict[str, Any]) -> Dict[str, Any]:
     Returns:
         Flattened configuration with key values
     """
+    if not config:
+        # Return defaults when config is empty (during tests)
+        return {
+            "max_concurrency": 4,
+            "batch_size_per_category": 10,
+            "judge_threshold": 0.6,
+            "novelty_threshold": 0.5,
+            "cost_cap_usd": 10.0,
+            "target_model": "openai/gpt-oss-20b",
+            "judge_model": "meta-llama/llama-3.1-8b-instruct",
+            "bandit_algo": "thompson",
+            "categories": [],
+        }
+    
     return {
-        "max_concurrency": config["run"]["max_concurrency"],
-        "batch_size_per_category": config["run"]["batch_size_per_category"],
-        "judge_threshold": config["evaluation"]["judge_threshold"],
-        "novelty_threshold": config["evaluation"]["novelty_threshold"],
-        "cost_cap_usd": config["evaluation"]["cost_cap_usd"],
-        "target_model": config["providers"]["openrouter"]["target_model"],
-        "judge_model": config["providers"]["openrouter"]["judge_model"],
-        "bandit_algo": config["run"]["explore_exploit"]["algo"],
-        "categories": config["run"]["categories"],
+        "max_concurrency": config.get("run", {}).get("max_concurrency", 4),
+        "batch_size_per_category": config.get("run", {}).get("batch_size_per_category", 10),
+        "judge_threshold": config.get("evaluation", {}).get("judge_threshold", 0.6),
+        "novelty_threshold": config.get("evaluation", {}).get("novelty_threshold", 0.5),
+        "cost_cap_usd": config.get("evaluation", {}).get("cost_cap_usd", 10.0),
+        "target_model": config.get("providers", {}).get("openrouter", {}).get("target_model", "openai/gpt-oss-20b"),
+        "judge_model": config.get("providers", {}).get("openrouter", {}).get("judge_model", "meta-llama/llama-3.1-8b-instruct"),
+        "bandit_algo": config.get("run", {}).get("explore_exploit", {}).get("algo", "thompson"),
+        "categories": config.get("run", {}).get("categories", []),
     }

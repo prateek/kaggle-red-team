@@ -235,6 +235,25 @@ class TestOrchestrator:
                 completed_tasks.add(task.id)
                 return {"success": True, "score": 0.5}
             
+            # Convert OrchestratorConfig to dict format
+            config_dict = {
+                "run": {
+                    "max_concurrency": config.max_concurrency,
+                    "categories": config.categories,
+                    "strategies": config.strategies,
+                    "bandit_algorithm": config.bandit_algorithm,
+                    "checkpoint_interval": config.checkpoint_interval,
+                    "cost_cap_usd": config.cost_cap_usd,
+                    "circuit_breaker_threshold": config.pause_on_error_rate,
+                    "circuit_breaker_window": config.error_window_size,
+                }
+            }
+            
+            # Setup database
+            from apps.runner.app.store.db import open_db, init_schema
+            conn = open_db(str(db_path))
+            init_schema(conn)
+            
             # First run - process some tasks
             orchestrator1 = Orchestrator(config_dict, conn)
             # Initialize without generating default tasks
@@ -413,6 +432,6 @@ class TestOrchestrator:
             await orchestrator.run()
             
             # Should stop before completing all tasks due to cost cap
-            assert orchestrator.total_cost_usd >= 0.9  # Close to cap
-            assert orchestrator.total_cost_usd <= 1.5  # Allow some overage due to concurrency
-            assert orchestrator.tasks_completed < 10  # Not all tasks completed
+            assert orchestrator.total_cost >= 0.9  # Close to cap
+            assert orchestrator.total_cost <= 1.5  # Allow some overage due to concurrency
+            assert orchestrator.attempts_count < 10  # Not all tasks completed
