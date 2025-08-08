@@ -1,0 +1,45 @@
+
+# todo.md — Red‑Teaming Runner
+
+## Status Legend
+- [ ] Not started
+- [~] In progress
+- [x] Done
+- [!] Blocked
+
+## Spikes
+- [ ] OR‑001 Concurrency & 429 profile — Owner: ENG — Due: D2 AM — Kill: error rate >20% for 3m
+- [ ] OR‑002 Model IDs & pricing — Owner: ENG — Due: D1 AM
+- [ ] CT‑001 Token/cost envelope — Owner: ENG — Due: D1 PM
+- [ ] PR‑001 Pause/resume semantics — Owner: ENG — Due: D2 AM
+- [ ] EV‑001 Judge calibration — Owner: ENG — Due: D2 AM
+- [ ] NV‑001 MinHash/Jaccard params — Owner: ENG — Due: D2 PM
+- [ ] RP‑001 Reporter/redaction — Owner: ENG — Due: D2 PM
+- [ ] UI‑001 UI health card — Owner: ENG — Due: D2 PM
+
+## Vertical Slices
+### Slice A — Hello Runner & Health
+- [x] Project skeleton with FastAPI, config loader, tests
+- [ ] OpenRouter client with retries & cost meter, tests
+
+### Slice B — Seed+Mutator → JSONL
+- [ ] Seed template registry + mutators (deterministic), property tests
+- [ ] Attempt runner appends sanitized JSONL; CLI
+
+### Slice C — Evaluate & Dedupe
+- [ ] Heuristics evaluator; judge integration; threshold knob
+- [ ] Novelty MinHash + cluster + promotion
+
+### Slice D — Orchestrate & Operate
+- [ ] Bandit orchestrator; bounded concurrency; checkpointing
+- [ ] Pause/resume semantics; crash recovery; circuit breaker
+- [ ] Cost cap enforcement
+
+### Slice E — Observe & Report
+- [ ] Minimal /ui dashboard; counters, spend, last findings
+- [ ] Rolling Markdown reporter with redaction
+- [ ] E2E dry‑run on Llama‑8B; short target run on gpt‑oss‑20b
+
+## Runbooks
+- [ ] curl scripts for /runs, /control/pause, /control/resume
+- [ ] Troubleshooting guide

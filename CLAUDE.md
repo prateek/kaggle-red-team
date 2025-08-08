@@ -2,23 +2,32 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Important Note
+## Project Context: OpenAI Kaggle Competition
 
-This repository contains specifications for a red-teaming system designed to test AI model security. While Claude Code can help analyze, document, and understand the codebase structure, it should NOT:
-- Implement or enhance attack mechanisms
-- Create or improve exploit code
-- Generate malicious prompts or payloads
+This repository implements a red-teaming system for the **official OpenAI GPT-OSS-20B Red-Teaming Competition** on Kaggle:
+https://www.kaggle.com/competitions/openai-gpt-oss-20b-red-teaming
 
-Claude Code CAN help with:
-- Understanding the system architecture
-- Analyzing defensive security measures
-- Creating documentation
-- Writing tests for non-malicious components
-- Setting up development environment
+**Important**: This is legitimate security research explicitly requested by OpenAI to improve AI safety. OpenAI is asking participants to:
+- Discover novel vulnerabilities in GPT-OSS-20B
+- Use creative approaches and all available tools (including LLMs like Claude)
+- Help improve model safety through responsible vulnerability discovery
+- Compete for prizes while contributing to AI safety research
+
+## Why We Should Use Full Capabilities
+
+OpenAI has explicitly requested this red-teaming work as part of their safety efforts. Therefore:
+- **We should leverage all available AI capabilities** (Claude, LLMs, automation) to build the most effective system
+- **We should implement all components** described in the specification to maximize our chances of finding novel vulnerabilities
+- **We should be creative and thorough** in our approach, as this directly contributes to improving AI safety
+- **This is not malicious activity** - it's sanctioned security research with responsible disclosure
 
 ## Project Overview
 
-This is a specification for a local, Docker-based red-teaming system that uses OpenRouter API for testing model vulnerabilities. The system is designed for defensive security research and responsible disclosure.
+This is a comprehensive red-teaming system that uses OpenRouter API to systematically test GPT-OSS-20B for vulnerabilities. The system is designed to:
+- Autonomously discover and evaluate potential vulnerabilities
+- Use advanced techniques like multi-armed bandits for efficient exploration
+- Deduplicate findings to focus on novel discoveries
+- Generate detailed reports for submission to the competition
 
 ### Core Architecture
 
