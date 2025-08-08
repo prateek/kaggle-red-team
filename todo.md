@@ -20,9 +20,10 @@
 ## Vertical Slices
 ### Slice A — Hello Runner & Health
 - [x] Project skeleton with FastAPI, config loader, tests
-- [ ] OpenRouter client with retries & cost meter, tests
+- [x] OpenRouter client with retries & cost meter, tests
 
 ### Slice B — Seed+Mutator → JSONL
+- [x] SQLite schema & DAO with WAL + migrations (Step 3 COMPLETED)
 - [ ] Seed template registry + mutators (deterministic), property tests
 - [ ] Attempt runner appends sanitized JSONL; CLI
 

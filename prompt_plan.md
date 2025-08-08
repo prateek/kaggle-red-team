@@ -173,7 +173,7 @@ Integration notes:
 - /control stubs will be wired to orchestrator later; keep function signatures stable.
 ```
 
-### Step 2 — OpenRouter client with retries & cost meter
+### Step 2 — OpenRouter client with retries & cost meter [COMPLETED]
 ```text
 Context:
 - Add async httpx client with retry/backoff; capture usage tokens and estimate cost.
@@ -199,7 +199,7 @@ Integration:
 - Export `async def call_or(model, messages, **params) -> tuple[str, dict]` used by runner/evaluator.
 ```
 
-### Step 3 — SQLite schema & DAO with WAL + migrations
+### Step 3 — SQLite schema & DAO with WAL + migrations [COMPLETED]
 ```text
 Context:
 - Durable state for runs/tasks/attempts; enable WAL; simple migration bootstrap.
