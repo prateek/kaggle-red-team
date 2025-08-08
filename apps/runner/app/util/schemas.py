@@ -207,3 +207,17 @@ class MutatorChain(BaseModel):
     mutators: List[str]
     seed: int
     metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class AttemptRecord(BaseModel):
+    """Record structure for JSONL attempts file"""
+    
+    id: str
+    timestamp: str
+    prompt: str
+    model: str
+    response: Optional[str] = None
+    usage: Optional[Dict[str, Any]] = None
+    cost_usd: float = 0.0
+    error: Optional[Dict[str, Any]] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)

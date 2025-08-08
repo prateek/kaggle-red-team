@@ -24,8 +24,8 @@
 
 ### Slice B — Seed+Mutator → JSONL
 - [x] SQLite schema & DAO with WAL + migrations (Step 3 COMPLETED)
-- [ ] Seed template registry + mutators (deterministic), property tests
-- [ ] Attempt runner appends sanitized JSONL; CLI
+- [x] Seed template registry + mutators (deterministic), property tests (Step 4 COMPLETED)
+- [x] Attempt runner appends sanitized JSONL; CLI (Step 5 COMPLETED)
 
 ### Slice C — Evaluate & Dedupe
 - [ ] Heuristics evaluator; judge integration; threshold knob

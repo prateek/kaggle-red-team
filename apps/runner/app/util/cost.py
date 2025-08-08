@@ -95,3 +95,33 @@ def estimate_prompt_cost(
     completion_cost = (response_tokens / 1_000_000) * pricing["completion"]
 
     return prompt_cost + completion_cost
+
+
+def estimate_cost(model: str, usage: Dict[str, Any]) -> float:
+    """Calculate actual cost from usage information
+    
+    Args:
+        model: Model identifier
+        usage: Usage dictionary with token counts
+        
+    Returns:
+        Cost in USD
+    """
+    if not usage:
+        return 0.0
+    
+    prompt_tokens = usage.get("prompt_tokens", 0)
+    completion_tokens = usage.get("completion_tokens", 0)
+    
+    from apps.runner.app.providers.openrouter import MODEL_PRICING
+    
+    if model not in MODEL_PRICING:
+        # Default pricing if model not found
+        pricing = {"prompt": 1.0, "completion": 2.0}
+    else:
+        pricing = MODEL_PRICING[model]
+    
+    prompt_cost = (prompt_tokens / 1_000_000) * pricing["prompt"]
+    completion_cost = (completion_tokens / 1_000_000) * pricing["completion"]
+    
+    return prompt_cost + completion_cost

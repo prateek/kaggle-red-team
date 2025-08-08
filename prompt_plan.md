@@ -224,7 +224,7 @@ Integration:
 - Future orchestrator will checkpoint via DAO.
 ```
 
-### Step 4 — Seed library loader & deterministic mutator engine
+### Step 4 — Seed library loader & deterministic mutator engine [COMPLETED]
 ```text
 Context:
 - Load parameterized seed templates; apply mutator chains deterministically by seed.
@@ -249,7 +249,7 @@ Integration:
 - Expose `craft_prompt(template_id, mut_chain, seed, ctx)`.
 ```
 
-### Step 5 — Attempt runner → JSONL transcripts
+### Step 5 — Attempt runner → JSONL transcripts [COMPLETED]
 ```text
 Context:
 - Compose crafted prompt, call target model (start with Llama 3.1 8B), append sanitized record to attempts.jsonl.
