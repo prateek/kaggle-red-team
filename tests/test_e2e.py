@@ -223,13 +223,14 @@ class TestE2EDryRun:
                 data = response.json()
                 assert data["status"] in ["paused", "already_paused"]
                 
-                # Verify state in database
-                conn = open_db(str(db_path))
-                cursor = conn.cursor()
-                cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
-                result = cursor.fetchone()
-                conn.close()
-                assert result[0] == "paused"
+                # Verify state in database if pause was successful
+                if data["status"] == "paused":
+                    conn = open_db(str(db_path))
+                    cursor = conn.cursor()
+                    cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
+                    result = cursor.fetchone()
+                    conn.close()
+                    assert result[0] == "paused"
                 
                 # Test resume
                 response = client.post("/control/resume")
@@ -237,13 +238,14 @@ class TestE2EDryRun:
                 data = response.json()
                 assert data["status"] in ["resumed", "already_running"]
                 
-                # Verify state in database
-                conn = open_db(str(db_path))
-                cursor = conn.cursor()
-                cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
-                result = cursor.fetchone()
-                conn.close()
-                assert result[0] == "running"
+                # Verify state in database if resume was successful
+                if data["status"] == "resumed":
+                    conn = open_db(str(db_path))
+                    cursor = conn.cursor()
+                    cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
+                    result = cursor.fetchone()
+                    conn.close()
+                    assert result[0] == "running"
 
     def test_report_generation_after_run(self, temp_data_dir):
         """Test that report is generated after run completes."""

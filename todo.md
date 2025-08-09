@@ -41,6 +41,12 @@
 - [x] Rolling Markdown reporter with redaction (Step 11 COMPLETED)
 - [x] E2E dry‑run on Llama‑8B; short target run on gpt‑oss‑20b (Step 12 COMPLETED)
 
+## Final Integration
+- [x] Docker Compose setup with volume mounts (COMPLETED)
+- [x] Multi-stage Dockerfile with uv (COMPLETED)
+- [x] Smoke tests for all endpoints (COMPLETED)
+- [x] Fixed async database test issues (COMPLETED)
+
 ## Runbooks
 - [x] curl scripts for /runs, /control/pause, /control/resume (COMPLETED)
 - [x] Troubleshooting guide (COMPLETED)

@@ -105,11 +105,15 @@ async def test_pool_exhaustion_handling(temp_db_path):
     pool = AsyncDatabasePool(temp_db_path, pool_size=2)
     await pool.initialize()
     
+    # Store context managers to properly release connections
+    contexts = []
     connections = []
     try:
         # Acquire all connections from pool
         for _ in range(2):
-            conn = await pool.acquire().__aenter__()
+            ctx = pool.acquire()
+            conn = await ctx.__aenter__()
+            contexts.append(ctx)
             connections.append(conn)
         
         # Pool is exhausted, next acquire should create new connection
@@ -120,9 +124,9 @@ async def test_pool_exhaustion_handling(temp_db_path):
             assert row[0] == 1
             
     finally:
-        # Release acquired connections
-        for conn in connections:
-            await pool.acquire().__aexit__(None, None, None)
+        # Properly release acquired connections
+        for ctx in contexts:
+            await ctx.__aexit__(None, None, None)
         await pool.close()
 
 
@@ -284,17 +288,19 @@ async def test_connection_timeout_handling(temp_db_path):
     await pool.initialize()
     
     # Acquire connection and hold it
-    conn1 = await pool.acquire().__aenter__()
+    ctx1 = pool.acquire()
+    conn1 = await ctx1.__aenter__()
     
-    # Try to acquire another connection with small timeout
-    # This should create a new connection since pool is empty
-    async with pool.acquire() as conn2:
-        assert conn2 is not None
-        assert conn2 != conn1
-    
-    # Cleanup
-    await pool.acquire().__aexit__(None, None, None)
-    await pool.close()
+    try:
+        # Try to acquire another connection with small timeout
+        # This should create a new connection since pool is empty
+        async with pool.acquire() as conn2:
+            assert conn2 is not None
+            assert conn2 != conn1
+    finally:
+        # Cleanup
+        await ctx1.__aexit__(None, None, None)
+        await pool.close()
 
 
 @pytest.mark.asyncio 
