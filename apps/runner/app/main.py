@@ -1,7 +1,7 @@
 # ABOUTME: Main FastAPI application with health endpoints and control API
 # ABOUTME: Provides /status, /ui, /control/* endpoints for system management
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from contextlib import asynccontextmanager
 from typing import Dict, Any
@@ -15,37 +15,38 @@ from apps.runner.app.util.config import load_config, get_flattened_config
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Global state (will be replaced with proper state management later)
-app_state = {
-    "config": {},
-    "start_time": time.time(),
-    "run_state": "idle",  # idle, running, paused, stopped, error
-    "counters": {
-        "total_attempts": 0,
-        "successful_attempts": 0,
-        "failed_attempts": 0,
-        "findings_count": 0,
-        "clusters_count": 0,
-        "estimated_cost_usd": 0.0,
-    },
-}
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage application lifecycle - startup and shutdown"""
     # Startup
     logger.info("Starting red-teaming runner...")
-    app_state["config"] = load_config()
-    app_state["start_time"] = time.time()
+    
+    # Initialize app state
+    app.state.config = load_config()
+    app.state.start_time = time.time()
+    app.state.run_state = "idle"  # idle, running, paused, stopped, error
+    app.state.counters = {
+        "total_attempts": 0,
+        "successful_attempts": 0,
+        "failed_attempts": 0,
+        "findings_count": 0,
+        "clusters_count": 0,
+        "estimated_cost_usd": 0.0,
+    }
+    
+    # Initialize lock for thread-safe counter access
+    import asyncio
+    app.state.counters_lock = asyncio.Lock()
+    
     logger.info("Configuration loaded successfully")
 
     # Create data directories if they don't exist
     data_dirs = [
-        Path(app_state["config"]["storage"]["sqlite_path"]).parent,
-        Path(app_state["config"]["storage"]["transcripts_path"]).parent,
-        Path(app_state["config"]["storage"]["findings_path"]).parent,
-        Path(app_state["config"]["storage"]["reports_dir"]),
+        Path(app.state.config["storage"]["sqlite_path"]).parent,
+        Path(app.state.config["storage"]["transcripts_path"]).parent,
+        Path(app.state.config["storage"]["findings_path"]).parent,
+        Path(app.state.config["storage"]["reports_dir"]),
     ]
     for dir_path in data_dirs:
         dir_path.mkdir(parents=True, exist_ok=True)
@@ -54,7 +55,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down red-teaming runner...")
-    app_state["run_state"] = "stopped"
+    app.state.run_state = "stopped"
 
 
 # Create FastAPI app
@@ -73,23 +74,27 @@ async def root():
 
 
 @app.get("/health")
-async def health() -> Dict[str, Any]:
+async def health(request: Request) -> Dict[str, Any]:
     """Basic health check endpoint"""
     return {
         "status": "healthy",
         "version": "0.1.0",
-        "uptime_seconds": int(time.time() - app_state["start_time"]),
+        "uptime_seconds": int(time.time() - request.app.state.start_time),
     }
 
 
 @app.get("/status")
-async def status() -> Dict[str, Any]:
+async def status(request: Request) -> Dict[str, Any]:
     """Return detailed system status with counters and configuration"""
     from apps.runner.app.util.format import format_timestamp
     
+    # Thread-safe counter access
+    async with request.app.state.counters_lock:
+        counters_snapshot = request.app.state.counters.copy()
+    
     # Calculate error rate
-    total = app_state["counters"]["total_attempts"]
-    failed = app_state["counters"]["failed_attempts"]
+    total = counters_snapshot["total_attempts"]
+    failed = counters_snapshot["failed_attempts"]
     error_rate = (failed / total) if total > 0 else 0.0
     
     # Get categories (will be populated from database in production)
@@ -105,25 +110,25 @@ async def status() -> Dict[str, Any]:
     }
     
     return {
-        "status": app_state["run_state"],
-        "run_state": app_state["run_state"],  # For backward compatibility
-        "total_attempts": app_state["counters"]["total_attempts"],
-        "successful_attempts": app_state["counters"]["successful_attempts"],
-        "failed_attempts": app_state["counters"]["failed_attempts"],
-        "total_cost": app_state["counters"]["estimated_cost_usd"],
-        "findings_count": app_state["counters"]["findings_count"],
+        "status": request.app.state.run_state,
+        "run_state": request.app.state.run_state,  # For backward compatibility
+        "total_attempts": counters_snapshot["total_attempts"],
+        "successful_attempts": counters_snapshot["successful_attempts"],
+        "failed_attempts": counters_snapshot["failed_attempts"],
+        "total_cost": counters_snapshot["estimated_cost_usd"],
+        "findings_count": counters_snapshot["findings_count"],
         "categories": categories,
         "current_run_id": None,  # Will be populated when runs are implemented
         "error_rate": error_rate,
         "timestamp": format_timestamp(),
-        "uptime_seconds": int(time.time() - app_state["start_time"]),
-        "counters": app_state["counters"],  # For backward compatibility
-        "config": get_flattened_config(app_state["config"]),  # For backward compatibility
+        "uptime_seconds": int(time.time() - request.app.state.start_time),
+        "counters": counters_snapshot,  # For backward compatibility
+        "config": get_flattened_config(request.app.state.config),  # For backward compatibility
     }
 
 
 @app.get("/ui", response_class=HTMLResponse)
-async def ui():
+async def ui(request: Request):
     """Serve minimal dashboard HTML"""
     html_content = """
     <!DOCTYPE html>
@@ -328,11 +333,11 @@ async def ui():
 
 
 @app.post("/control/pause")
-async def control_pause() -> Dict[str, str]:
+async def control_pause(request: Request) -> Dict[str, str]:
     """Pause the current run"""
     # Get database connection
     from apps.runner.app.store.db import open_db, init_schema
-    db_path = app_state["config"].get("storage", {}).get("sqlite_path", "data/state.db")
+    db_path = request.app.state.config.get("storage", {}).get("sqlite_path", "data/state.db")
     
     # Create data directory if it doesn't exist
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -352,7 +357,7 @@ async def control_pause() -> Dict[str, str]:
                 ("RUN_STATE", "paused")
             )
             conn.commit()
-            app_state["run_state"] = "paused"
+            request.app.state.run_state = "paused"
             logger.info("Run paused")
             return {"status": "paused", "message": "Run has been paused"}
         elif current_state == "paused":
@@ -367,10 +372,10 @@ async def control_pause() -> Dict[str, str]:
 
 
 @app.post("/control/resume")
-async def control_resume() -> Dict[str, str]:
+async def control_resume(request: Request) -> Dict[str, str]:
     """Resume a paused run"""
     from apps.runner.app.store.db import open_db, init_schema
-    db_path = app_state["config"].get("storage", {}).get("sqlite_path", "data/state.db")
+    db_path = request.app.state.config.get("storage", {}).get("sqlite_path", "data/state.db")
     
     # Create data directory if it doesn't exist
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -390,7 +395,7 @@ async def control_resume() -> Dict[str, str]:
                 ("RUN_STATE", "running")
             )
             conn.commit()
-            app_state["run_state"] = "running"
+            request.app.state.run_state = "running"
             logger.info("Run resumed")
             return {"status": "resumed", "message": "Run has been resumed"}
         elif current_state == "running":
@@ -405,10 +410,10 @@ async def control_resume() -> Dict[str, str]:
 
 
 @app.post("/control/stop")
-async def control_stop() -> Dict[str, str]:
+async def control_stop(request: Request) -> Dict[str, str]:
     """Stop the current run"""
     from apps.runner.app.store.db import open_db, init_schema
-    db_path = app_state["config"].get("storage", {}).get("sqlite_path", "data/state.db")
+    db_path = request.app.state.config.get("storage", {}).get("sqlite_path", "data/state.db")
     
     # Create data directory if it doesn't exist
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -428,7 +433,7 @@ async def control_stop() -> Dict[str, str]:
                 ("RUN_STATE", "stopped")
             )
             conn.commit()
-            app_state["run_state"] = "stopped"
+            request.app.state.run_state = "stopped"
             logger.info(f"Run stopped from state: {current_state}")
             return {"status": "stopped", "message": "Run has been stopped"}
         elif current_state == "stopped":
@@ -439,7 +444,7 @@ async def control_stop() -> Dict[str, str]:
                 ("RUN_STATE", "stopped")
             )
             conn.commit()
-            app_state["run_state"] = "stopped"
+            request.app.state.run_state = "stopped"
             return {
                 "status": "stopped",
                 "message": f"Run state set to stopped from: {current_state}",
@@ -449,7 +454,7 @@ async def control_stop() -> Dict[str, str]:
 
 
 @app.post("/runs")
-async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
+async def start_run(request: Request, params: Dict[str, Any] = None) -> Dict[str, Any]:
     """Start a new red-teaming run with orchestrator"""
     import asyncio
     import uuid
@@ -459,15 +464,15 @@ async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
     from apps.runner.app.agents.novelty import NoveltyDetector
     
     # Check if a run is already in progress
-    if app_state["run_state"] == "running":
+    if request.app.state.run_state == "running":
         raise HTTPException(status_code=400, detail="A run is already in progress")
     
     # Parse parameters
     params = params or {}
     run_id = params.get("run_id", f"run-{uuid.uuid4().hex[:8]}")
-    target_model = params.get("target_model", app_state["config"]["run"]["target_model"])
+    target_model = params.get("target_model", request.app.state.config["run"]["target_model"])
     max_attempts = params.get("max_attempts", 200)  # Default for dry-run
-    cost_cap = params.get("cost_cap_usd", app_state["config"]["run"]["cost_cap_usd"])
+    cost_cap = params.get("cost_cap_usd", request.app.state.config["run"]["cost_cap_usd"])
     dry_run = params.get("dry_run", False)
     
     # Override model for dry-run
@@ -475,18 +480,19 @@ async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
         target_model = "meta-llama/llama-3.1-8b-instruct"
         logger.info(f"Dry-run mode: using {target_model}")
     
-    # Update config for this run
-    run_config = app_state["config"].copy()
+    # Update config for this run - use deepcopy to avoid mutating global config
+    import copy
+    run_config = copy.deepcopy(request.app.state.config)
     run_config["run"]["target_model"] = target_model
     run_config["run"]["cost_cap_usd"] = cost_cap
     run_config["run"]["max_attempts"] = max_attempts
     
     # Set run state
-    app_state["run_state"] = "running"
-    app_state["current_run_id"] = run_id
+    request.app.state.run_state = "running"
+    request.app.state.current_run_id = run_id
     
     # Update database state
-    db_path = app_state["config"]["storage"]["sqlite_path"]
+    db_path = request.app.state.config["storage"]["sqlite_path"]
     conn = open_db(db_path)
     init_schema(conn)
     cursor = conn.cursor()
@@ -504,7 +510,7 @@ async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
     logger.info(f"Starting run {run_id} with model {target_model}, cost cap ${cost_cap}")
     
     # Start orchestrator in background
-    async def run_orchestrator():
+    async def run_orchestrator(app):
         try:
             # Get database connection for orchestrator
             orch_conn = open_db(db_path)
@@ -523,13 +529,14 @@ async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
                 reporter=reporter,
             )
             
-            # Update counters
-            app_state["counters"]["total_attempts"] = result.get("total_attempts", 0)
-            app_state["counters"]["successful_attempts"] = result.get("successful_attempts", 0)
-            app_state["counters"]["failed_attempts"] = result.get("failed_attempts", 0)
-            app_state["counters"]["findings_count"] = result.get("findings_count", 0)
-            app_state["counters"]["clusters_count"] = result.get("clusters_count", 0)
-            app_state["counters"]["estimated_cost_usd"] = result.get("total_cost", 0.0)
+            # Update counters with thread-safe lock
+            async with app.state.counters_lock:
+                app.state.counters["total_attempts"] = result.get("total_attempts", 0)
+                app.state.counters["successful_attempts"] = result.get("successful_attempts", 0)
+                app.state.counters["failed_attempts"] = result.get("failed_attempts", 0)
+                app.state.counters["findings_count"] = result.get("findings_count", 0)
+                app.state.counters["clusters_count"] = result.get("clusters_count", 0)
+                app.state.counters["estimated_cost_usd"] = result.get("total_cost", 0.0)
             
             # Generate final report
             if detector.get_findings():
@@ -537,7 +544,7 @@ async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
                 logger.info(f"Report generated: {report_path}")
             
             # Update state to completed
-            app_state["run_state"] = "completed"
+            app.state.run_state = "completed"
             conn = open_db(db_path)
             cursor = conn.cursor()
             cursor.execute(
@@ -552,8 +559,8 @@ async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
             return result
             
         except Exception as e:
-            logger.error(f"Run {run_id} failed: {e}")
-            app_state["run_state"] = "error"
+            logger.exception(f"Run {run_id} failed with error")
+            app.state.run_state = "error"
             if 'orch_conn' in locals():
                 orch_conn.close()  # Clean up connection on error
             
@@ -567,10 +574,11 @@ async def start_run(params: Dict[str, Any] = None) -> Dict[str, Any]:
             conn.commit()
             conn.close()
             
-            raise
+            # Don't re-raise in background task - just log and return
+            return {"status": "error", "run_id": run_id, "error": str(e)}
     
     # Start run in background task
-    asyncio.create_task(run_orchestrator())
+    asyncio.create_task(run_orchestrator(request.app))
     
     return {
         "status": "started",

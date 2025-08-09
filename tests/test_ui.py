@@ -4,13 +4,13 @@
 import pytest
 from fastapi.testclient import TestClient
 from apps.runner.app.main import app
-import json
 
 
 @pytest.fixture
 def client():
-    """Create test client for FastAPI app."""
-    return TestClient(app)
+    """Create test client for FastAPI app with lifespan management."""
+    with TestClient(app) as client:
+        yield client
 
 
 def test_ui_contains_required_sections(client):
@@ -114,7 +114,7 @@ def test_status_includes_timestamp(client):
     from datetime import datetime
     try:
         datetime.fromisoformat(data["timestamp"].replace("Z", "+00:00"))
-    except:
+    except (ValueError, AttributeError):
         pytest.fail("Timestamp is not in valid ISO format")
 
 
