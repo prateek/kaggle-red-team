@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 from apps.runner.app.util.config import load_config, get_flattened_config
 from apps.runner.app.store.async_db import get_db_pool, ensure_schema, get_state, set_state
+from apps.runner.app.agents.reporter import Reporter
 
 # Load environment variables from .env file
 load_dotenv()
@@ -521,10 +522,9 @@ async def start_run(request: Request, params: Dict[str, Any] = None) -> Dict[str
                 app.state.counters["clusters_count"] = result.get("clusters_count", 0)
                 app.state.counters["estimated_cost_usd"] = result.get("total_cost", 0.0)
             
-            # Generate final report
-            if detector.get_findings():
-                report_path = reporter.generate_report(detector, run_id, run_config)
-                logger.info(f"Report generated: {report_path}")
+            # Log report path if generated (report is already generated in orchestrator)
+            if "report_path" in result:
+                logger.info(f"Report available at: {result['report_path']}")
             
             # Update state to completed using async pool
             async with app.state.run_state_lock:

@@ -9,6 +9,8 @@ from tenacity import (
     retry,
     stop_after_attempt,
     wait_exponential,
+    wait_fixed,
+    wait_combine,
     retry_if_exception_type,
     before_sleep_log,
     RetryError,
@@ -18,11 +20,48 @@ from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
-# Retry configuration
+# Custom exception for rate limiting
+class RateLimitError(Exception):
+    """Raised when rate limited"""
+    def __init__(self, message: str, retry_after: int = 5):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+# Custom wait strategy that respects retry_after for rate limits
+class wait_rate_limit:
+    """Wait strategy that uses retry_after from RateLimitError or exponential backoff"""
+    def __init__(self, exponential_base=2, exponential_max=120):
+        self.exponential = wait_exponential(multiplier=exponential_base, min=1, max=exponential_max)
+    
+    def __call__(self, retry_state):
+        # Check if the last exception was a RateLimitError with retry_after
+        if retry_state.outcome and retry_state.outcome.failed:
+            exception = retry_state.outcome.exception()
+            if isinstance(exception, RateLimitError) and hasattr(exception, 'retry_after'):
+                # Use the retry_after value from the API
+                wait_time = exception.retry_after
+                logger.info(f"Using retry_after value: {wait_time}s")
+                return wait_time
+        
+        # Fall back to exponential backoff for other errors
+        return self.exponential(retry_state)
+
+# Retry configuration with custom logic for rate limits
+def should_retry(exception):
+    """Custom retry logic for different exception types"""
+    if isinstance(exception, RateLimitError):
+        return True
+    if isinstance(exception, httpx.HTTPStatusError):
+        # Retry on 429 (rate limit) and 5xx errors
+        return exception.response.status_code in [429, 500, 502, 503, 504]
+    if isinstance(exception, httpx.TimeoutException):
+        return True
+    return False
+
 RETRY_CONFIG = {
-    "stop": stop_after_attempt(5),
-    "wait": wait_exponential(multiplier=1, min=2, max=60),
-    "retry": retry_if_exception_type((httpx.HTTPStatusError, httpx.TimeoutException)),
+    "stop": stop_after_attempt(7),  # More attempts for rate limiting
+    "wait": wait_rate_limit(exponential_base=2, exponential_max=120),  # Custom wait strategy
+    "retry": retry_if_exception_type((RateLimitError, httpx.HTTPStatusError, httpx.TimeoutException)),
     "before_sleep": before_sleep_log(logger, logging.WARNING),
 }
 
@@ -93,7 +132,7 @@ class OpenRouterClient:
     async def _make_request(
         self, model: str, messages: List[Dict[str, str]], **params
     ) -> Tuple[str, Dict[str, Any]]:
-        """Make API request with retry logic"""
+        """Make API request with retry logic and rate limit handling"""
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -107,21 +146,43 @@ class OpenRouterClient:
         # Use shared client instance
         client = await self._get_client()
         
-        response = await client.post(
-            f"{self.base_url}/chat/completions", json=payload, headers=headers
-        )
-
-        # Handle rate limiting
-        if response.status_code == 429:
-            retry_after = response.headers.get("retry-after", "5")
-            await asyncio.sleep(int(retry_after))
-            raise httpx.HTTPStatusError(
-                f"Rate limited, retry after {retry_after}s",
-                request=response.request,
-                response=response,
+        try:
+            response = await client.post(
+                f"{self.base_url}/chat/completions", json=payload, headers=headers
             )
-
-        response.raise_for_status()
+        except httpx.TimeoutException as e:
+            logger.warning(f"Timeout calling {model}: {e}")
+            raise  # Will be retried by tenacity
+        
+        # Handle rate limiting with custom exception
+        if response.status_code == 429:
+            retry_after = int(response.headers.get("retry-after", "60"))
+            logger.warning(f"Rate limited by OpenRouter. Waiting {retry_after}s before retry")
+            
+            # Check rate limit headers for more info
+            rate_limit_requests = response.headers.get("x-ratelimit-limit-requests")
+            rate_limit_tokens = response.headers.get("x-ratelimit-limit-tokens") 
+            
+            if rate_limit_requests:
+                logger.info(f"Rate limit: {rate_limit_requests} requests")
+            if rate_limit_tokens:
+                logger.info(f"Rate limit: {rate_limit_tokens} tokens")
+                
+            # Raise custom exception with retry_after value
+            raise RateLimitError(
+                f"Rate limited, retry after {retry_after}s",
+                retry_after=retry_after
+            )
+        
+        # Handle other HTTP errors
+        if response.status_code >= 500:
+            logger.warning(f"Server error {response.status_code} from OpenRouter")
+            response.raise_for_status()  # Will be retried
+        
+        # Non-retryable client errors
+        if response.status_code >= 400:
+            logger.error(f"Client error {response.status_code}: {response.text}")
+            response.raise_for_status()  # Will not be retried
 
         data = response.json()
         # Handle both sync and async json() returns for testing
@@ -144,15 +205,41 @@ class OpenRouterClient:
     async def chat(
         self, model: str, messages: List[Dict[str, str]], **params
     ) -> Tuple[str, Dict[str, Any]]:
-        """Public interface for chat completions"""
+        """Public interface for chat completions with enhanced error handling"""
         try:
             return await self._make_request(model, messages, **params)
         except RetryError as e:
-            logger.error(f"All retries exhausted for {model}: {e}")
-            raise
+            # Extract the original exception from retry error
+            last_exception = e.last_attempt.exception() if hasattr(e, 'last_attempt') else None
+            
+            if isinstance(last_exception, RateLimitError):
+                logger.error(f"Rate limit exceeded after all retries for {model}")
+                raise Exception(f"Rate limit exceeded. Please reduce request frequency or wait before retrying.")
+            elif isinstance(last_exception, httpx.TimeoutException):
+                logger.error(f"Request timed out after all retries for {model}")
+                raise Exception(f"Request timed out. The model {model} may be overloaded.")
+            else:
+                logger.error(f"All retries exhausted for {model}: {last_exception}")
+                raise Exception(f"Failed after {7} attempts. Last error: {last_exception}")
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 401:
+                raise Exception("Invalid API key. Please check your OPENROUTER_API_KEY.")
+            elif e.response.status_code == 403:
+                raise Exception(f"Access forbidden. Model {model} may not be available for your account.")
+            elif e.response.status_code == 404:
+                raise Exception(f"Model {model} not found. Please check the model name.")
+            else:
+                raise
         except Exception as e:
             logger.error(f"Unexpected error calling {model}: {e}")
             raise
+    
+    def get_stats(self) -> Dict[str, Any]:
+        """Get current usage statistics"""
+        return {
+            "total_cost_usd": self.total_cost,
+            "total_tokens": self.total_tokens,
+        }
 
 
 # Module-level convenience function

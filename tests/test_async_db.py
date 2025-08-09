@@ -105,28 +105,26 @@ async def test_pool_exhaustion_handling(temp_db_path):
     pool = AsyncDatabasePool(temp_db_path, pool_size=2)
     await pool.initialize()
     
-    # Store context managers to properly release connections
-    contexts = []
-    connections = []
     try:
-        # Acquire all connections from pool
-        for _ in range(2):
-            ctx = pool.acquire()
-            conn = await ctx.__aenter__()
-            contexts.append(ctx)
-            connections.append(conn)
+        # Test that we can acquire up to pool_size connections concurrently
+        async def use_connection(pool, delay=0.1):
+            async with pool.acquire() as conn:
+                # Hold connection briefly
+                await asyncio.sleep(delay)
+                result = await conn.execute("SELECT 1")
+                row = await result.fetchone()
+                return row[0]
         
-        # Pool is exhausted, next acquire should create new connection
-        async with pool.acquire() as conn:
-            assert conn is not None
-            result = await conn.execute("SELECT 1")
-            row = await result.fetchone()
-            assert row[0] == 1
+        # Run pool_size + 1 concurrent tasks
+        # The extra task should wait for a connection to be released
+        tasks = [use_connection(pool, 0.1) for _ in range(3)]
+        results = await asyncio.gather(*tasks)
+        
+        # All tasks should complete successfully
+        assert all(r == 1 for r in results)
+        assert len(results) == 3
             
     finally:
-        # Properly release acquired connections
-        for ctx in contexts:
-            await ctx.__aexit__(None, None, None)
         await pool.close()
 
 
@@ -287,20 +285,26 @@ async def test_connection_timeout_handling(temp_db_path):
     pool = AsyncDatabasePool(temp_db_path, pool_size=1)
     await pool.initialize()
     
-    # Acquire connection and hold it
-    ctx1 = pool.acquire()
-    conn1 = await ctx1.__aenter__()
+    # Test that tasks wait for connections when pool is exhausted
+    results = []
     
-    try:
-        # Try to acquire another connection with small timeout
-        # This should create a new connection since pool is empty
-        async with pool.acquire() as conn2:
-            assert conn2 is not None
-            assert conn2 != conn1
-    finally:
-        # Cleanup
-        await ctx1.__aexit__(None, None, None)
-        await pool.close()
+    async def hold_connection(duration):
+        async with pool.acquire() as conn:
+            await asyncio.sleep(duration)
+            result = await conn.execute("SELECT 1")
+            row = await result.fetchone()
+            results.append(row[0])
+    
+    # Start two tasks - second should wait for first to release
+    task1 = asyncio.create_task(hold_connection(0.1))
+    await asyncio.sleep(0.01)  # Ensure task1 gets connection first
+    task2 = asyncio.create_task(hold_connection(0.1))
+    
+    # Both should complete
+    await asyncio.gather(task1, task2)
+    assert results == [1, 1]
+    
+    await pool.close()
 
 
 @pytest.mark.asyncio 

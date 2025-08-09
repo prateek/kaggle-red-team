@@ -569,5 +569,30 @@ class AsyncOrchestrator:
                 "bandit_stats": self.bandit_policy.get_stats()
             }
             
+            # Generate report if reporter is provided
+            if reporter and detector:
+                try:
+                    logger.info(f"Generating report for run {self.run_id}")
+                    report_path = reporter.generate_report(
+                        detector=detector,
+                        run_id=self.run_id,
+                        run_config={
+                            "run_id": self.run_id,
+                            "target_model": self.config.get("target_model", "unknown"),
+                            "total_attempts": self.attempts_count,
+                            "successful_evaluations": self.success_count,
+                            "unique_clusters": clusters_count,
+                            "total_cost_usd": self.total_cost,
+                            "duration_seconds": duration,
+                            "model": self.config.get("target_model", "unknown"),
+                            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+                        }
+                    )
+                    result["report_path"] = report_path
+                    logger.info(f"Report generated: {report_path}")
+                except Exception as e:
+                    logger.error(f"Failed to generate report: {e}")
+                    result["report_error"] = str(e)
+            
             logger.info(f"Run {self.run_id} completed: {result}")
             return result

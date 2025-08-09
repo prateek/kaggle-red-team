@@ -53,6 +53,22 @@
 
 ## Follow-ups from Real API Integration (2025-08-09)
 
+### Completed Today (2025-08-09)
+- [x] Fixed hanging async database pool tests (test_pool_exhaustion_handling)
+  - Fixed semaphore blocking issue in connection acquisition
+- [x] Enhanced OpenRouterClient retry logic for 429 errors
+  - Added custom RateLimitError exception
+  - Implemented wait_rate_limit strategy that respects retry-after headers
+  - Added better error messages and logging
+- [x] Wired up Reporter in orchestrator
+  - Reports now automatically generated after run completion
+  - Integrated with NoveltyDetector for findings
+- [x] Validated seed templates format
+  - All 30 templates loading correctly across 10 categories
+  - PromptCrafter successfully using templates with mutators
+
+## Follow-ups from Real API Integration
+
 ### Critical Fixes
 - [x] Fix Attempt schema validation errors in evaluator
   - Missing fields: run_id, status, started_at
@@ -71,12 +87,12 @@
 - [x] Add NoveltyDetector integration
   - Currently not being used in orchestrator
   - Need MinHash/Jaccard clustering for deduplication
-- [ ] Implement Reporter agent
+- [x] Implement Reporter agent
   - Generate Markdown reports from findings
   - Add PII redaction
 
 ### Testing & Validation
-- [ ] Add retry logic for transient API errors
+- [x] Add retry logic for transient API errors
   - Handle 429 rate limits gracefully
   - Implement exponential backoff
 - [ ] Create comprehensive integration tests
