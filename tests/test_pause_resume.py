@@ -2,11 +2,8 @@
 # ABOUTME: Validates proper state transitions and idempotent operations
 
 import pytest
-import asyncio
-import sqlite3
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
-from apps.runner.app.orchestrator import Orchestrator, TaskBacklog
+from unittest.mock import AsyncMock
+from apps.runner.app.orchestrator import Orchestrator
 from apps.runner.app.store.db import open_db, init_schema
 
 

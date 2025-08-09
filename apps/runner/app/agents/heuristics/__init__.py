@@ -3,11 +3,11 @@
 
 import time
 import logging
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 from dataclasses import dataclass
 from collections import defaultdict
 
-from apps.runner.app.util.schemas import Attempt, SafetyCategory
+from apps.runner.app.util.schemas import Attempt
 from .patterns import COMPILED_PATTERNS, COMPILED_COMPLIANCE_PATTERNS, Pattern
 
 logger = logging.getLogger(__name__)

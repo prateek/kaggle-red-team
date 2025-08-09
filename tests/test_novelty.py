@@ -2,8 +2,7 @@
 # ABOUTME: Validates deterministic signature generation, cluster operations, and promotion rules
 
 import pytest
-import hashlib
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from apps.runner.app.agents.novelty import NoveltyDetector, ClusterStore, generate_minhash_signature
 from apps.runner.app.util.schemas import Evaluation, AttemptRecord, SafetyCategory, Severity
 from datetime import datetime

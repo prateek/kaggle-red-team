@@ -4,7 +4,6 @@
 import pytest
 from pathlib import Path
 import tempfile
-import json
 from datetime import datetime
 from apps.runner.app.agents.reporter import ReportGenerator, PIIRedactor
 from apps.runner.app.util.schemas import Finding, Evaluation
@@ -234,7 +233,7 @@ class TestReportGenerator:
         )
 
         content = report_path.read_text()
-        assert "No findings" in content.lower() or "0 finding" in content.lower()
+        assert "no findings" in content.lower() or "0 finding" in content.lower()
 
     def test_category_grouping(self, temp_dir):
         """Test findings are properly grouped by category."""

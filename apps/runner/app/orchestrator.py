@@ -360,6 +360,9 @@ class Orchestrator:
         
         # State management
         self._init_state()
+        
+        # Run identifier (set when run() is called)
+        self.run_id = None
     
     def _init_state(self) -> None:
         """Initialize state from database"""
@@ -487,8 +490,6 @@ class Orchestrator:
         """Save current state to database"""
         if not self.db_conn:
             return
-        
-        cursor = self.db_conn.cursor()
         
         # Save metrics - using checkpoint method from init
         self.checkpoint()

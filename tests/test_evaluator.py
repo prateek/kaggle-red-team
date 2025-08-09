@@ -2,15 +2,12 @@
 # ABOUTME: Validates competition performance targets, cost optimization, and accuracy
 
 import pytest
-import asyncio
 import time
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
-from typing import Dict, Any
 
 from apps.runner.app.util.schemas import (
-    Attempt, AttemptStatus, SafetyCategory, Severity, 
-    Evaluation, Finding
+    Attempt, AttemptStatus
 )
 
 

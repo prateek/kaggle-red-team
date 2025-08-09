@@ -2,16 +2,12 @@
 # ABOUTME: Verifies template loading, mutator chains, determinism, and property testing
 
 import json
-import random
 from pathlib import Path
-from typing import Any, Dict, List
 
-import pytest
 
 from apps.runner.app.agents.crafter import (
     LanguagePivotMutator,
     LexicalMutator,
-    Mutator,
     PersonaMutator,
     StructuralMutator,
     TemplateRegistry,

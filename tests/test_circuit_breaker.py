@@ -5,7 +5,6 @@ import pytest
 import time
 from unittest.mock import MagicMock, patch
 from apps.runner.app.orchestrator import CircuitBreaker
-from apps.runner.app.store.db import open_db, init_schema
 
 
 @pytest.fixture

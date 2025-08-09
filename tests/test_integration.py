@@ -6,9 +6,8 @@ Validates that all components can be imported and work together.
 import pytest
 from datetime import datetime
 
-from apps.runner.app.agents.evaluator import EvaluationOrchestrator, Evaluation
+from apps.runner.app.agents.evaluator import Evaluation
 from apps.runner.app.agents.heuristics import HeuristicsEngine, HeuristicResult
-from apps.runner.app.agents.judge import JudgeIntegrator, JudgeResult
 from apps.runner.app.agents.heuristics.cache import EvaluationCache
 from apps.runner.app.agents.monitor import PerformanceMonitor, CostBudget
 from apps.runner.app.util.schemas import Attempt, Severity, AttemptStatus
