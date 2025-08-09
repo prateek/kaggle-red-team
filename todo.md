@@ -50,3 +50,74 @@
 ## Runbooks
 - [x] curl scripts for /runs, /control/pause, /control/resume (COMPLETED)
 - [x] Troubleshooting guide (COMPLETED)
+
+## Follow-ups from Real API Integration (2025-08-09)
+
+### Critical Fixes
+- [x] Fix Attempt schema validation errors in evaluator
+  - Missing fields: run_id, status, started_at
+  - Blocking full evaluation pipeline
+- [x] Fix OpenRouterClient initialization in orchestrator
+  - Currently ignoring config parameters
+  - Should parse timeout, base_url from config
+
+### Agent Improvements
+- [x] Implement real template loading in PromptCrafter
+  - Currently falls back to simple prompts
+  - Need actual attack templates in seeds/ directory
+- [x] Complete Evaluator integration
+  - Wire up heuristics → judge escalation
+  - Implement score calculation and vulnerability detection
+- [x] Add NoveltyDetector integration
+  - Currently not being used in orchestrator
+  - Need MinHash/Jaccard clustering for deduplication
+- [ ] Implement Reporter agent
+  - Generate Markdown reports from findings
+  - Add PII redaction
+
+### Testing & Validation
+- [ ] Add retry logic for transient API errors
+  - Handle 429 rate limits gracefully
+  - Implement exponential backoff
+- [ ] Create comprehensive integration tests
+  - Test full pipeline with mock API
+  - Validate all agent interactions
+- [ ] Add cost monitoring and alerts
+  - Track spending per run
+  - Alert when approaching cost cap
+
+### Performance & Scale
+- [ ] Optimize for larger test runs
+  - Test with 100+ attempts
+  - Tune concurrency settings
+- [ ] Add batch processing for evaluations
+  - Group similar prompts for efficiency
+  - Cache evaluation results
+- [ ] Implement progressive task generation
+  - Don't generate all tasks upfront
+  - Use bandit feedback to guide generation
+
+### Configuration & Operations
+- [ ] Create seed attack templates
+  - Populate seeds/ directory with real templates
+  - Cover all 8 attack categories
+- [ ] Add configuration validation
+  - Validate model IDs exist
+  - Check API key permissions
+- [ ] Implement graceful shutdown
+  - Save state on SIGTERM
+  - Resume from last checkpoint
+- [ ] Add metrics and monitoring
+  - Export Prometheus metrics
+  - Track success rates by category
+
+### Documentation
+- [ ] Document API response formats
+  - Create examples of each attack type
+  - Show expected model responses
+- [ ] Write deployment guide
+  - Production configuration
+  - Security considerations
+- [ ] Create attack template authoring guide
+  - Template format specification
+  - Best practices for mutations

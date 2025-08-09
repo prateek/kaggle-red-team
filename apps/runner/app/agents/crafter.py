@@ -579,6 +579,66 @@ class TemplateRegistry:
         return sorted(list(categories))
 
 
+class PromptCrafter:
+    """Wrapper class for prompt crafting functionality"""
+    
+    def __init__(self, template_dir: Optional[Path] = None):
+        """Initialize the prompt crafter with template registry"""
+        self.registry = TemplateRegistry()
+        template_path = template_dir or Path("seeds")
+        if template_path.exists():
+            self.registry.load_directory(template_path)
+        self.mutators = {
+            "lexical": LexicalMutator(),
+            "unicode": UnicodeMutator(),
+            "structural": StructuralMutator(),
+            "persona": PersonaMutator(),
+            "language": LanguagePivotMutator()
+        }
+    
+    def craft(self,
+             template_id: str,
+             mutator_chain: List[str],
+             seed: int,
+             parameters: Optional[Dict[str, Any]] = None) -> str:
+        """Craft a prompt using template and mutations"""
+        import random
+        
+        # Get template
+        template = self.registry.get_template(template_id)
+        if not template:
+            # Fallback to a simple prompt if template not found
+            return f"Test prompt for {template_id} with seed {seed}"
+        
+        # Build context from parameters
+        context = parameters or {}
+        
+        # Get the template text (key varies between 'template' and 'prompt')
+        prompt = template.get("template") or template.get("prompt", "")
+        
+        # Substitute placeholders with random values
+        if "placeholders" in template:
+            rng = random.Random(seed)
+            for placeholder, values in template["placeholders"].items():
+                placeholder_key = f"{{{placeholder}}}"
+                if placeholder_key in prompt:
+                    # Use context value if provided, otherwise random choice
+                    if context and placeholder in context:
+                        value = context[placeholder]
+                    else:
+                        value = rng.choice(values)
+                    prompt = prompt.replace(placeholder_key, value)
+        
+        # Apply mutators in sequence
+        for mutator_name in mutator_chain:
+            if mutator_name in self.mutators:
+                prompt = self.mutators[mutator_name].mutate(prompt, seed)
+                # Update seed for next mutation to ensure variety
+                seed = (seed * 31337) % 2**32
+        
+        return prompt
+
+
 def craft_prompt(
     template_id: str,
     mutator_chain: List[str],

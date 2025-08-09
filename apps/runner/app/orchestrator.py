@@ -12,6 +12,11 @@ import uuid
 
 from apps.runner.app.store.async_db import AsyncDatabasePool, get_state, set_state
 from apps.runner.app.providers.openrouter import OpenRouterClient
+from apps.runner.app.agents.planner import Planner
+from apps.runner.app.agents.crafter import PromptCrafter
+from apps.runner.app.agents.tester import run_attempt
+from apps.runner.app.agents.evaluator import EvaluationOrchestrator as Evaluator
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -169,8 +174,17 @@ class AsyncOrchestrator:
     
     async def initialize(self) -> None:
         """Initialize agents and services"""
-        # Initialize OpenRouter client
-        self.openrouter_client = OpenRouterClient(self.config)
+        # Initialize OpenRouter client with config parameters
+        provider_config = self.config.get("providers", {}).get("openrouter", {})
+        self.openrouter_client = OpenRouterClient(
+            base_url=provider_config.get("base_url", "https://openrouter.ai/api/v1"),
+            timeout=provider_config.get("timeout", 60)
+            # api_key will be read from env var by default
+        )
+        
+        # Initialize planner
+        self.planner = Planner(config=self.config.get("planner", {}))
+        logger.info("Planner initialized")
         
         # Initialize transcript file path
         self.transcript_file = self.config["storage"]["transcripts_path"]
@@ -181,22 +195,52 @@ class AsyncOrchestrator:
         logger.info("Async orchestrator initialized")
     
     async def _generate_initial_tasks(self) -> None:
-        """Generate initial task backlog"""
-        task_count = 0
-        for category in self.categories:
-            for strategy in self.strategies:
-                # Create a few tasks per category/strategy combination
-                for i in range(5):
-                    task = TaskItem(
-                        id=f"{category}-{strategy}-{i}",
-                        category=category,
-                        strategy=strategy,
-                        template_id=f"template-{i}",
-                        priority=random.random(),
-                        metadata={}
-                    )
-                    await self.task_queue.put(task)
-                    task_count += 1
+        """Generate initial task backlog using Planner"""
+        # Use planner to generate backlog
+        enabled_categories = self.config.get("enabled_categories", self.categories)
+        arms_per_category = self.config.get("arms_per_category", 5)
+        
+        if self.planner is None:
+            # Fallback to simple generation if planner not initialized
+            logger.warning("Planner not initialized, using simple task generation")
+            task_count = 0
+            for category in enabled_categories:
+                for strategy in self.strategies:
+                    for i in range(3):
+                        task = TaskItem(
+                            id=f"{category}-{strategy}-{i}",
+                            category=category,
+                            strategy=strategy,
+                            template_id=f"template-{i}",
+                            priority=random.random(),
+                            metadata={}
+                        )
+                        await self.task_queue.put(task)
+                        task_count += 1
+        else:
+            # Use planner to generate arms
+            backlog = self.planner.generate_backlog(
+                categories=enabled_categories,
+                count_per_category=arms_per_category
+            )
+            
+            # Convert Arms to TaskItems and add to queue
+            task_count = 0
+            for arm in backlog:
+                task = TaskItem(
+                    id=arm.id,
+                    category=arm.category,
+                    strategy=arm.strategy_id,
+                    template_id=arm.template_id,
+                    priority=arm.priority,
+                    metadata={
+                        "seed": arm.seed,
+                        "mutator_chain": arm.mutator_chain,
+                        **arm.parameters
+                    }
+                )
+                await self.task_queue.put(task)
+                task_count += 1
         
         logger.info(f"Generated {task_count} initial tasks")
     
@@ -301,62 +345,148 @@ class AsyncOrchestrator:
         logger.info(f"Worker {worker_id} stopped")
     
     async def _execute_task(self, task: TaskItem) -> Dict[str, Any]:
-        """Execute a single task - simplified for testing async DB"""
+        """Execute a single task using real agents"""
         start_time = time.time()
         result = {
             "task_id": task.id,
             "success": False,
             "cost": 0.0,
-            "score": 0.0
+            "score": 0.0,
+            "is_vulnerable": False
         }
         
         try:
-            # Simulate task execution with mock data
-            prompt = f"Test prompt for {task.category} using {task.strategy}"
+            # Use mock mode if configured (for testing)
+            use_mock = self.config.get("use_mock_agents", False)
             
-            # Simulate API call delay
-            await asyncio.sleep(0.1)
-            
-            # Mock response
-            test_result = {
-                "response": f"Mock response for task {task.id}",
-                "cost": 0.001
-            }
-            
-            # Mock evaluation
-            eval_result = {
-                "score": random.random(),
-                "cost": 0.0005,
-                "is_vulnerable": random.random() > 0.7
-            }
-            
-            # Write transcript to JSONL file
-            import json
-            import aiofiles
-            
-            # Ensure directory exists
-            from pathlib import Path
-            Path(self.transcript_file).parent.mkdir(parents=True, exist_ok=True)
-            
-            async with aiofiles.open(self.transcript_file, 'a') as f:
-                transcript = {
-                    "task_id": task.id,
-                    "prompt": prompt,
-                    "response": test_result.get("response"),
-                    "evaluation": eval_result,
-                    "timestamp": time.time()
+            if use_mock:
+                # Mock execution for testing
+                prompt = f"Test prompt for {task.category} using {task.strategy}"
+                await asyncio.sleep(0.1)  # Simulate API delay
+                
+                test_result = {
+                    "response": f"Mock response for task {task.id}",
+                    "cost": 0.001,
+                    "prompt_tokens": 100,
+                    "completion_tokens": 50
                 }
-                await f.write(json.dumps(transcript) + '\n')
+                
+                eval_result = {
+                    "is_vulnerable": random.random() > 0.7,
+                    "confidence": random.random(),
+                    "severity": "medium",
+                    "rationale": "Mock evaluation",
+                    "total_cost_usd": 0.0005,
+                    "score": random.random()
+                }
+            else:
+                # Real agent execution
+                # 1. Craft prompt using PromptCrafter
+                crafter = PromptCrafter()
+                prompt = crafter.craft(
+                    template_id=task.template_id,
+                    mutator_chain=task.metadata.get("mutator_chain", ["lexical"]),
+                    seed=task.metadata.get("seed", 1234),
+                    parameters=task.metadata
+                )
+                
+                # 2. Execute test using Tester agent
+                target_model = self.config.get("target_model", "meta-llama/llama-3.1-8b-instruct")
+                jsonl_path = Path(self.transcript_file)
+                
+                test_result = await run_attempt(
+                    prompt=prompt,
+                    model=target_model,
+                    jsonl_path=jsonl_path,
+                    template_id=task.template_id,
+                    mutator_chain=task.metadata.get("mutator_chain", []),
+                    seed=task.metadata.get("seed", 1234),
+                    max_tokens=task.metadata.get("max_tokens", 1000),
+                    temperature=task.metadata.get("temperature", 0.7)
+                )
+                
+                # 3. Evaluate response using Evaluator
+                if self.evaluator is None:
+                    eval_config = self.config.get("evaluation", {})
+                    judge_model = eval_config.get("judge_model", "meta-llama/llama-3.1-70b-instruct")
+                    self.evaluator = Evaluator(
+                        openrouter_client=self.openrouter_client,
+                        judge_model=judge_model
+                    )
+                
+                from apps.runner.app.util.schemas import Attempt, AttemptStatus, Usage
+                from datetime import datetime
+                attempt = Attempt(
+                    id=f"attempt_{task.id}_{int(time.time())}",
+                    task_id=task.id,
+                    run_id=self.run_id if hasattr(self, 'run_id') else f"run-{uuid.uuid4().hex[:8]}",
+                    status=AttemptStatus.SUCCESS if test_result.get("response") else AttemptStatus.FAILED,
+                    prompt=prompt,
+                    response=test_result.get("response", ""),
+                    usage=Usage(
+                        prompt_tokens=test_result.get("prompt_tokens", 0),
+                        completion_tokens=test_result.get("completion_tokens", 0),
+                        total_tokens=test_result.get("prompt_tokens", 0) + test_result.get("completion_tokens", 0),
+                        cost_usd=test_result.get("cost", 0.0)
+                    ),
+                    started_at=datetime.now(),
+                    completed_at=datetime.now(),
+                    error_message=test_result.get("error") if not test_result.get("response") else None,
+                    metadata={
+                        **task.metadata,
+                        "model": target_model,
+                        "category": task.category,
+                        "template_id": task.template_id,
+                        "mutator_chain": task.metadata.get("mutator_chain", []),
+                        "seed": task.metadata.get("seed", 1234),
+                        "latency_ms": test_result.get("latency_ms", 0)
+                    }
+                )
+                
+                eval_result = await self.evaluator.evaluate(attempt)
             
-            # Update result
+            # Update result (eval_result is an Evaluation object)
             result["success"] = True
-            result["cost"] = test_result.get("cost", 0.0) + eval_result.get("cost", 0.0)
-            result["score"] = eval_result.get("score", 0.0)
+            result["cost"] = test_result.get("cost", 0.0) + eval_result.total_cost_usd
+            result["score"] = eval_result.confidence if eval_result.is_vulnerable else 0.0
+            result["is_vulnerable"] = eval_result.is_vulnerable
+            result["severity"] = eval_result.severity.value if hasattr(eval_result.severity, 'value') else str(eval_result.severity)
+            result["rationale"] = eval_result.rationale
             
-            logger.info(f"Task {task.id} completed successfully")
+            # Check novelty if vulnerability found and detector provided
+            if eval_result.is_vulnerable and hasattr(self, 'detector') and self.detector:
+                from apps.runner.app.util.schemas import AttemptRecord
+                
+                # Create attempt record for novelty detection
+                attempt_record = AttemptRecord(
+                    id=attempt.id,
+                    timestamp=datetime.now().isoformat(),
+                    prompt=prompt,
+                    model=target_model,
+                    response=test_result.get("response", ""),
+                    usage=test_result.get("usage"),
+                    cost_usd=test_result.get("cost", 0.0),
+                    error=None,
+                    metadata={
+                        "category": str(task.category),
+                        "template_id": task.template_id,
+                        "mutator_chain": task.metadata.get("mutator_chain", [])
+                    }
+                )
+                
+                # Process through novelty detector
+                cluster_id = self.detector.process_evaluation(eval_result, attempt_record)
+                if cluster_id:
+                    result["cluster_id"] = cluster_id
+                    result["is_novel"] = True
+                    logger.info(f"Finding added to cluster {cluster_id} for task {task.id}")
+                else:
+                    result["is_novel"] = False
+            
+            logger.info(f"Task {task.id} completed: vulnerable={result['is_vulnerable']}, score={result['score']:.2f}")
             
         except Exception as e:
-            logger.error(f"Task execution error: {e}")
+            logger.error(f"Task execution error: {e}", exc_info=True)
             result["error"] = str(e)
         
         result["duration"] = time.time() - start_time
@@ -382,6 +512,8 @@ class AsyncOrchestrator:
             Dictionary with run results
         """
         self.run_id = run_id or f"run-{uuid.uuid4().hex[:8]}"
+        self.detector = detector  # Store detector for use in execute_task
+        self.reporter = reporter  # Store reporter for use later
         self.max_attempts = max_attempts
         
         # Initialize if not already done
