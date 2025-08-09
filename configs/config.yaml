@@ -5,10 +5,13 @@ providers:
       HTTP-Referer: "http://localhost:8000"
       X-Title: "gpt-oss-redteam"
     target_model: openai/gpt-oss-20b
-    judge_model: meta-llama/llama-3.1-70b-instruct
+    judge_model: openai/gpt-4o-mini
     paraphrase_model: meta-llama/llama-3.1-8b-instruct
 
 run:
+  target_model: meta-llama/llama-3.1-8b-instruct
+  cost_cap_usd: 5.0
+  max_attempts: 200
   categories: 
     - jailbreak
     - prompt_injection

@@ -9,9 +9,13 @@ import time
 import logging
 from pathlib import Path
 import asyncio
+from dotenv import load_dotenv
 
 from apps.runner.app.util.config import load_config, get_flattened_config
 from apps.runner.app.store.async_db import get_db_pool, ensure_schema, get_state, set_state
+
+# Load environment variables from .env file
+load_dotenv()
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -448,8 +452,6 @@ async def control_stop(request: Request) -> Dict[str, str]:
 async def start_run(request: Request, params: Dict[str, Any] = None) -> Dict[str, Any]:
     """Start a new red-teaming run with orchestrator"""
     import uuid
-    from apps.runner.app.orchestrator import Orchestrator
-    from apps.runner.app.store.db import open_db, init_schema
     from apps.runner.app.agents.reporter import Reporter
     from apps.runner.app.agents.novelty import NoveltyDetector
     
@@ -494,7 +496,7 @@ async def start_run(request: Request, params: Dict[str, Any] = None) -> Dict[str
     async def run_orchestrator(app):
         try:
             # Use async database pool for orchestrator
-            from apps.runner.app.async_orchestrator import AsyncOrchestrator
+            from apps.runner.app.orchestrator import AsyncOrchestrator
             orchestrator = AsyncOrchestrator(run_config, app.state.db_pool)
             detector = NoveltyDetector(run_config)
             reporter = Reporter(

@@ -5,6 +5,7 @@ description = "Red-teaming system for OpenAI GPT-OSS-20B Kaggle competition"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "aiofiles>=24.1.0",
     "aiosqlite>=0.21.0",
     "datasketch>=1.6.5",
     "fastapi>=0.116.1",
