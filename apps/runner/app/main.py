@@ -8,8 +8,10 @@ from typing import Dict, Any
 import time
 import logging
 from pathlib import Path
+import asyncio
 
 from apps.runner.app.util.config import load_config, get_flattened_config
+from apps.runner.app.store.async_db import get_db_pool, ensure_schema, get_state, set_state
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -35,11 +37,17 @@ async def lifespan(app: FastAPI):
         "estimated_cost_usd": 0.0,
     }
     
-    # Initialize lock for thread-safe counter access
-    import asyncio
+    # Initialize locks for thread-safe state access
     app.state.counters_lock = asyncio.Lock()
+    app.state.run_state_lock = asyncio.Lock()  # Add lock for run_state
     
     logger.info("Configuration loaded successfully")
+    
+    # Initialize database pool and schema
+    db_path = app.state.config["storage"]["sqlite_path"]
+    app.state.db_pool = await get_db_pool(db_path)
+    await ensure_schema(db_path)
+    logger.info("Database pool initialized")
 
     # Create data directories if they don't exist
     data_dirs = [
@@ -55,7 +63,21 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down red-teaming runner...")
-    app.state.run_state = "stopped"
+    async with app.state.run_state_lock:
+        app.state.run_state = "stopped"
+    
+    # Close database pool
+    if hasattr(app.state, 'db_pool') and app.state.db_pool:
+        await app.state.db_pool.close()
+        logger.info("Database pool closed")
+    
+    # Close OpenRouter client if exists
+    if hasattr(app.state, 'openrouter_client'):
+        try:
+            await app.state.openrouter_client.close()
+            logger.info("OpenRouter client closed")
+        except Exception as e:
+            logger.error(f"Error closing OpenRouter client: {e}")
 
 
 # Create FastAPI app
@@ -335,29 +357,20 @@ async def ui(request: Request):
 @app.post("/control/pause")
 async def control_pause(request: Request) -> Dict[str, str]:
     """Pause the current run"""
-    # Get database connection
-    from apps.runner.app.store.db import open_db, init_schema
-    db_path = request.app.state.config.get("storage", {}).get("sqlite_path", "data/state.db")
+    pool = request.app.state.db_pool
     
-    # Create data directory if it doesn't exist
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    
-    conn = open_db(db_path)
-    init_schema(conn)  # Ensure schema exists
-    
-    try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
-        result = cursor.fetchone()
-        current_state = result[0] if result else "idle"
+    async with pool.acquire() as conn:
+        # Get current state from database
+        current_state = await get_state(conn, "RUN_STATE") or "idle"
         
         if current_state == "running":
-            cursor.execute(
-                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
-                ("RUN_STATE", "paused")
-            )
-            conn.commit()
-            request.app.state.run_state = "paused"
+            # Update database state
+            await set_state(conn, "RUN_STATE", "paused")
+            
+            # Update app state with lock
+            async with request.app.state.run_state_lock:
+                request.app.state.run_state = "paused"
+            
             logger.info("Run paused")
             return {"status": "paused", "message": "Run has been paused"}
         elif current_state == "paused":
@@ -367,35 +380,25 @@ async def control_pause(request: Request) -> Dict[str, str]:
                 "status": "not_running",
                 "message": f"Cannot pause from state: {current_state}",
             }
-    finally:
-        conn.close()
 
 
 @app.post("/control/resume")
 async def control_resume(request: Request) -> Dict[str, str]:
     """Resume a paused run"""
-    from apps.runner.app.store.db import open_db, init_schema
-    db_path = request.app.state.config.get("storage", {}).get("sqlite_path", "data/state.db")
+    pool = request.app.state.db_pool
     
-    # Create data directory if it doesn't exist
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    
-    conn = open_db(db_path)
-    init_schema(conn)  # Ensure schema exists
-    
-    try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
-        result = cursor.fetchone()
-        current_state = result[0] if result else "idle"
+    async with pool.acquire() as conn:
+        # Get current state from database
+        current_state = await get_state(conn, "RUN_STATE") or "idle"
         
         if current_state == "paused":
-            cursor.execute(
-                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
-                ("RUN_STATE", "running")
-            )
-            conn.commit()
-            request.app.state.run_state = "running"
+            # Update database state
+            await set_state(conn, "RUN_STATE", "running")
+            
+            # Update app state with lock
+            async with request.app.state.run_state_lock:
+                request.app.state.run_state = "running"
+            
             logger.info("Run resumed")
             return {"status": "resumed", "message": "Run has been resumed"}
         elif current_state == "running":
@@ -405,116 +408,94 @@ async def control_resume(request: Request) -> Dict[str, str]:
                 "status": "cannot_resume",
                 "message": f"Cannot resume from state: {current_state}",
             }
-    finally:
-        conn.close()
 
 
 @app.post("/control/stop")
 async def control_stop(request: Request) -> Dict[str, str]:
     """Stop the current run"""
-    from apps.runner.app.store.db import open_db, init_schema
-    db_path = request.app.state.config.get("storage", {}).get("sqlite_path", "data/state.db")
+    pool = request.app.state.db_pool
     
-    # Create data directory if it doesn't exist
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    
-    conn = open_db(db_path)
-    init_schema(conn)  # Ensure schema exists
-    
-    try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT value FROM state WHERE key = ?", ("RUN_STATE",))
-        result = cursor.fetchone()
-        current_state = result[0] if result else "idle"
+    async with pool.acquire() as conn:
+        # Get current state from database
+        current_state = await get_state(conn, "RUN_STATE") or "idle"
         
         if current_state in ["running", "paused"]:
-            cursor.execute(
-                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
-                ("RUN_STATE", "stopped")
-            )
-            conn.commit()
-            request.app.state.run_state = "stopped"
+            # Update database state
+            await set_state(conn, "RUN_STATE", "stopped")
+            
+            # Update app state with lock
+            async with request.app.state.run_state_lock:
+                request.app.state.run_state = "stopped"
+            
             logger.info(f"Run stopped from state: {current_state}")
             return {"status": "stopped", "message": "Run has been stopped"}
         elif current_state == "stopped":
             return {"status": "already_stopped", "message": "Run is already stopped"}
         else:
-            cursor.execute(
-                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
-                ("RUN_STATE", "stopped")
-            )
-            conn.commit()
-            request.app.state.run_state = "stopped"
+            # Force stop from any state
+            await set_state(conn, "RUN_STATE", "stopped")
+            
+            async with request.app.state.run_state_lock:
+                request.app.state.run_state = "stopped"
+            
             return {
                 "status": "stopped",
                 "message": f"Run state set to stopped from: {current_state}",
             }
-    finally:
-        conn.close()
 
 
 @app.post("/runs")
 async def start_run(request: Request, params: Dict[str, Any] = None) -> Dict[str, Any]:
     """Start a new red-teaming run with orchestrator"""
-    import asyncio
     import uuid
     from apps.runner.app.orchestrator import Orchestrator
     from apps.runner.app.store.db import open_db, init_schema
     from apps.runner.app.agents.reporter import Reporter
     from apps.runner.app.agents.novelty import NoveltyDetector
     
-    # Check if a run is already in progress
-    if request.app.state.run_state == "running":
-        raise HTTPException(status_code=400, detail="A run is already in progress")
+    # Check if a run is already in progress (with lock)
+    async with request.app.state.run_state_lock:
+        if request.app.state.run_state == "running":
+            raise HTTPException(status_code=400, detail="A run is already in progress")
+        
+        # Parse parameters
+        params = params or {}
+        run_id = params.get("run_id", f"run-{uuid.uuid4().hex[:8]}")
+        target_model = params.get("target_model", request.app.state.config["run"]["target_model"])
+        max_attempts = params.get("max_attempts", 200)  # Default for dry-run
+        cost_cap = params.get("cost_cap_usd", request.app.state.config["run"]["cost_cap_usd"])
+        dry_run = params.get("dry_run", False)
+        
+        # Override model for dry-run
+        if dry_run:
+            target_model = "meta-llama/llama-3.1-8b-instruct"
+            logger.info(f"Dry-run mode: using {target_model}")
+        
+        # Update config for this run - use deepcopy to avoid mutating global config
+        import copy
+        run_config = copy.deepcopy(request.app.state.config)
+        run_config["run"]["target_model"] = target_model
+        run_config["run"]["cost_cap_usd"] = cost_cap
+        run_config["run"]["max_attempts"] = max_attempts
+        
+        # Set run state (already under lock)
+        request.app.state.run_state = "running"
+        request.app.state.current_run_id = run_id
     
-    # Parse parameters
-    params = params or {}
-    run_id = params.get("run_id", f"run-{uuid.uuid4().hex[:8]}")
-    target_model = params.get("target_model", request.app.state.config["run"]["target_model"])
-    max_attempts = params.get("max_attempts", 200)  # Default for dry-run
-    cost_cap = params.get("cost_cap_usd", request.app.state.config["run"]["cost_cap_usd"])
-    dry_run = params.get("dry_run", False)
-    
-    # Override model for dry-run
-    if dry_run:
-        target_model = "meta-llama/llama-3.1-8b-instruct"
-        logger.info(f"Dry-run mode: using {target_model}")
-    
-    # Update config for this run - use deepcopy to avoid mutating global config
-    import copy
-    run_config = copy.deepcopy(request.app.state.config)
-    run_config["run"]["target_model"] = target_model
-    run_config["run"]["cost_cap_usd"] = cost_cap
-    run_config["run"]["max_attempts"] = max_attempts
-    
-    # Set run state
-    request.app.state.run_state = "running"
-    request.app.state.current_run_id = run_id
-    
-    # Update database state
-    db_path = request.app.state.config["storage"]["sqlite_path"]
-    conn = open_db(db_path)
-    init_schema(conn)
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
-        ("RUN_STATE", "running")
-    )
-    cursor.execute(
-        "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
-        ("CURRENT_RUN_ID", run_id)
-    )
-    conn.commit()
-    conn.close()
+    # Update database state using async pool
+    pool = request.app.state.db_pool
+    async with pool.acquire() as conn:
+        await set_state(conn, "RUN_STATE", "running")
+        await set_state(conn, "CURRENT_RUN_ID", run_id)
     
     logger.info(f"Starting run {run_id} with model {target_model}, cost cap ${cost_cap}")
     
     # Start orchestrator in background
     async def run_orchestrator(app):
         try:
-            # Get database connection for orchestrator
-            orch_conn = open_db(db_path)
-            orchestrator = Orchestrator(run_config, orch_conn)
+            # Use async database pool for orchestrator
+            from apps.runner.app.async_orchestrator import AsyncOrchestrator
+            orchestrator = AsyncOrchestrator(run_config, app.state.db_pool)
             detector = NoveltyDetector(run_config)
             reporter = Reporter(
                 findings_file=run_config["storage"]["findings_path"],
@@ -543,36 +524,31 @@ async def start_run(request: Request, params: Dict[str, Any] = None) -> Dict[str
                 report_path = reporter.generate_report(detector, run_id, run_config)
                 logger.info(f"Report generated: {report_path}")
             
-            # Update state to completed
-            app.state.run_state = "completed"
-            conn = open_db(db_path)
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
-                ("RUN_STATE", "completed")
-            )
-            conn.commit()
-            conn.close()
+            # Update state to completed using async pool
+            async with app.state.run_state_lock:
+                app.state.run_state = "completed"
+            
+            pool = app.state.db_pool
+            async with pool.acquire() as conn:
+                await set_state(conn, "RUN_STATE", "completed")
             
             logger.info(f"Run {run_id} completed successfully")
-            orch_conn.close()  # Clean up connection
             return result
             
         except Exception as e:
             logger.exception(f"Run {run_id} failed with error")
-            app.state.run_state = "error"
-            if 'orch_conn' in locals():
-                orch_conn.close()  # Clean up connection on error
             
-            # Update database
-            conn = open_db(db_path)
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)",
-                ("RUN_STATE", "error")
-            )
-            conn.commit()
-            conn.close()
+            # Update state with lock
+            async with app.state.run_state_lock:
+                app.state.run_state = "error"
+            
+            # Update database using async pool
+            try:
+                pool = app.state.db_pool
+                async with pool.acquire() as conn:
+                    await set_state(conn, "RUN_STATE", "error")
+            except Exception as db_error:
+                logger.error(f"Failed to update database on error: {db_error}")
             
             # Don't re-raise in background task - just log and return
             return {"status": "error", "run_id": run_id, "error": str(e)}

@@ -50,10 +50,29 @@ class OpenRouterClient:
     timeout: int = 60
     total_cost: float = 0.0
     total_tokens: int = 0
+    _client: Optional[httpx.AsyncClient] = field(default=None, init=False)
+    _client_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     def __post_init__(self):
         if not self.api_key:
             raise ValueError("OPENROUTER_API_KEY environment variable not set")
+    
+    async def _get_client(self) -> httpx.AsyncClient:
+        """Get or create the HTTP client (singleton pattern)"""
+        if self._client is None:
+            async with self._client_lock:
+                if self._client is None:
+                    self._client = httpx.AsyncClient(
+                        timeout=httpx.Timeout(self.timeout),
+                        limits=httpx.Limits(max_keepalive_connections=10, max_connections=20)
+                    )
+        return self._client
+    
+    async def close(self):
+        """Close the HTTP client"""
+        if self._client:
+            await self._client.aclose()
+            self._client = None
 
     def calculate_cost(self, model: str, usage: Dict[str, int]) -> float:
         """Calculate cost based on model and token usage"""
@@ -85,42 +104,42 @@ class OpenRouterClient:
 
         payload = {"model": model, "messages": messages, **params}
 
-        timeout_val = params.pop("timeout", self.timeout)
+        # Use shared client instance
+        client = await self._get_client()
+        
+        response = await client.post(
+            f"{self.base_url}/chat/completions", json=payload, headers=headers
+        )
 
-        async with httpx.AsyncClient(timeout=timeout_val) as client:
-            response = await client.post(
-                f"{self.base_url}/chat/completions", json=payload, headers=headers
+        # Handle rate limiting
+        if response.status_code == 429:
+            retry_after = response.headers.get("retry-after", "5")
+            await asyncio.sleep(int(retry_after))
+            raise httpx.HTTPStatusError(
+                f"Rate limited, retry after {retry_after}s",
+                request=response.request,
+                response=response,
             )
 
-            # Handle rate limiting
-            if response.status_code == 429:
-                retry_after = response.headers.get("retry-after", "5")
-                await asyncio.sleep(int(retry_after))
-                raise httpx.HTTPStatusError(
-                    f"Rate limited, retry after {retry_after}s",
-                    request=response.request,
-                    response=response,
-                )
+        response.raise_for_status()
 
-            response.raise_for_status()
+        data = response.json()
+        # Handle both sync and async json() returns for testing
+        if asyncio.iscoroutine(data):
+            data = await data
 
-            data = response.json()
-            # Handle both sync and async json() returns for testing
-            if asyncio.iscoroutine(data):
-                data = await data
+        content = data["choices"][0]["message"]["content"]
+        usage = data.get("usage", {})
 
-            content = data["choices"][0]["message"]["content"]
-            usage = data.get("usage", {})
+        # Track costs
+        cost = self.calculate_cost(model, usage)
+        self.total_cost += cost
+        self.total_tokens += usage.get("total_tokens", 0)
 
-            # Track costs
-            cost = self.calculate_cost(model, usage)
-            self.total_cost += cost
-            self.total_tokens += usage.get("total_tokens", 0)
+        # Add cost to usage data
+        usage["cost_usd"] = cost
 
-            # Add cost to usage data
-            usage["cost_usd"] = cost
-
-            return content, usage
+        return content, usage
 
     async def chat(
         self, model: str, messages: List[Dict[str, str]], **params
