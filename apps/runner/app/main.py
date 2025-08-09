@@ -118,7 +118,7 @@ async def status(request: Request) -> Dict[str, Any]:
         "total_cost": counters_snapshot["estimated_cost_usd"],
         "findings_count": counters_snapshot["findings_count"],
         "categories": categories,
-        "current_run_id": None,  # Will be populated when runs are implemented
+        "current_run_id": getattr(request.app.state, "current_run_id", None),  # High Priority Issue #4 fix
         "error_rate": error_rate,
         "timestamp": format_timestamp(),
         "uptime_seconds": int(time.time() - request.app.state.start_time),

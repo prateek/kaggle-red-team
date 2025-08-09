@@ -397,7 +397,7 @@ class Orchestrator:
         )
         self.db_conn.commit()
     
-    def _get_next_task(self) -> Optional[Dict[str, Any]]:
+    def _get_next_task(self) -> Optional[TaskItem]:
         """Get next task if not paused"""
         # Check if paused
         if self._get_run_state() == "paused":
@@ -411,14 +411,7 @@ class Orchestrator:
         
         # Get task from backlog
         task = self.backlog.get_next_task()
-        if task:
-            return {
-                "template_id": task.id,
-                "mutator_chain": ["base"],  # Will be expanded later
-                "seed": task.seed,
-                "category": task.category
-            }
-        return None
+        return task
     
     def checkpoint(self) -> None:
         """Save current state to database"""
@@ -560,14 +553,22 @@ class Orchestrator:
         """Worker coroutine that processes tasks"""
         logger.info(f"Worker {worker_id} started")
         
-        while self._get_run_state() == "running" and not self._should_stop():
-            # Check if paused
-            if self._get_run_state() == "paused":
-                await asyncio.sleep(1)
-                continue
+        while True:
+            # Check if should stop first (High Priority Issue #3 fix)
+            if self._should_stop():
+                break
+                
+            # Check run state
+            state = self._get_run_state()
+            if state != "running":
+                if state == "paused":
+                    await asyncio.sleep(1)
+                    continue
+                else:
+                    break
             
-            # Get next task
-            task = self.backlog.get_next_task()
+            # Get next task with safety checks (Critical Issue #2 fix)
+            task = self._get_next_task()
             if not task:
                 await asyncio.sleep(1)
                 continue
@@ -632,6 +633,10 @@ class Orchestrator:
         self._set_run_state("running")
         self.run_id = run_id or self.run_id
         self.max_attempts = max_attempts or 1000
+        
+        # Initialize backlog if empty (Critical Issue #1 fix)
+        if not self.backlog.size():
+            await self.initialize()
         
         logger.info(f"Starting orchestrator run {self.run_id} with {self.max_concurrency} workers, max {self.max_attempts} attempts")
         

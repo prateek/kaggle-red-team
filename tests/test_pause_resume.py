@@ -118,7 +118,7 @@ async def test_resume_continues_processing(temp_db, mock_config):
     # Now tasks should be available
     task = orchestrator._get_next_task()
     assert task is not None
-    assert task["template_id"].startswith("task_")  # Task IDs are task_1, task_2, etc.
+    assert task.id.startswith("task_")  # Task IDs are task_1, task_2, etc.
 
 
 @pytest.mark.asyncio
