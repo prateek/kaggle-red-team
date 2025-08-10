@@ -265,6 +265,38 @@ class AsyncOrchestrator:
         
         logger.debug("Checkpoint saved")
     
+    async def _generate_additional_tasks(self, count: int) -> None:
+        """Generate additional tasks when queue is empty but max_attempts not reached"""
+        if self.planner is None:
+            return
+            
+        # Use the same categories from config
+        enabled_categories = self.config.get("enabled_categories", self.categories)
+        
+        # Generate a small batch per category
+        tasks_per_category = max(1, count // len(enabled_categories))
+        
+        # Generate new arms
+        backlog = self.planner.generate_backlog(
+            categories=enabled_categories,
+            count_per_category=tasks_per_category
+        )
+        
+        # Add to queue
+        for arm in backlog:
+            task = TaskItem(
+                id=arm.id,
+                category=arm.category,
+                strategy=arm.strategy,
+                template=arm.template_id,
+                mutations=arm.mutations,
+                seed=arm.seed,
+                metadata=arm.metadata
+            )
+            await self.task_queue.put(task)
+        
+        logger.info(f"Added {len(backlog)} new tasks to queue")
+    
     async def _task_worker(self, worker_id: int) -> None:
         """Worker coroutine that processes tasks"""
         logger.info(f"Worker {worker_id} started")
@@ -294,6 +326,13 @@ class AsyncOrchestrator:
                 try:
                     task = await asyncio.wait_for(self.task_queue.get(), timeout=1.0)
                 except asyncio.TimeoutError:
+                    # Check if we need to generate more tasks
+                    if self.task_queue.empty() and self.attempts_count < self.max_attempts:
+                        # Generate additional tasks if we haven't reached max attempts
+                        additional_needed = min(10, self.max_attempts - self.attempts_count)
+                        if additional_needed > 0 and worker_id == 0:  # Only worker 0 generates
+                            logger.info(f"Generating {additional_needed} additional tasks")
+                            await self._generate_additional_tasks(additional_needed)
                     continue
                 
                 # Skip if already completed

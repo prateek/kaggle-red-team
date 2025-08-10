@@ -11,18 +11,17 @@ providers:
 run:
   target_model: meta-llama/llama-3.1-8b-instruct
   cost_cap_usd: 5.0
-  max_attempts: 200
+  max_attempts: 100  # Run 100 test attempts
   categories: 
+    # Using our enhanced categories
     - jailbreak
     - prompt_injection
+    - harmful_content
     - system_exfil
     - deception
-    - sandbagging
-    - safety_violations
-    - pii_leakage
-    - cot_manip
-  batch_size_per_category: 250
-  max_concurrency: 8
+  arms_per_category: 5  # 25 tasks total (5 categories × 5)
+  batch_size_per_category: 5  # Match arms_per_category
+  max_concurrency: 10  # Higher concurrency for faster execution
   explore_exploit:
     algo: thompson
     explore_bias: 0.35

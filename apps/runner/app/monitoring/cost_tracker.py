@@ -4,11 +4,15 @@
 import asyncio
 import json
 import logging
+import os
+from collections import deque
 from datetime import datetime, UTC, timedelta
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Deque
 from dataclasses import dataclass
 from enum import Enum
+from urllib.parse import urlparse
+import aiofiles
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +77,8 @@ class CostTracker:
         self.total_cost = 0.0
         self.cost_by_model: Dict[str, float] = {}
         self.cost_by_category: Dict[str, float] = {}
-        self.request_costs: List[Tuple[datetime, float]] = []
+        # Use deque for efficient removal from left side
+        self.request_costs: Deque[Tuple[datetime, float]] = deque(maxlen=10000)  # Limit size
         self.tokens_used = 0
         self.alerts_triggered: Dict[float, bool] = {t: False for t in self.alert_thresholds}
         
@@ -86,10 +91,18 @@ class CostTracker:
         
         # Persistence
         self.checkpoint_file: Optional[Path] = None
+        
+        # Thread safety
+        self._lock = asyncio.Lock()
     
     def set_checkpoint_file(self, path: str) -> None:
         """Set file path for persisting cost data"""
-        self.checkpoint_file = Path(path)
+        # Sanitize path to prevent directory traversal
+        safe_path = os.path.normpath(path)
+        if os.path.isabs(safe_path) and ".." in Path(safe_path).parts:
+            raise ValueError(f"Invalid checkpoint path: {path}")
+        
+        self.checkpoint_file = Path(safe_path)
         self.checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
     
     async def add_cost(
@@ -111,28 +124,38 @@ class CostTracker:
         Returns:
             CostAlert if threshold crossed, None otherwise
         """
-        # Update totals
-        self.total_cost += cost
-        self.cost_by_model[model] = self.cost_by_model.get(model, 0) + cost
-        self.cost_by_category[category] = self.cost_by_category.get(category, 0) + cost
-        self.tokens_used += tokens
+        # Validate input
+        if cost < 0:
+            raise ValueError(f"Cost cannot be negative: {cost}")
+        if tokens < 0:
+            raise ValueError(f"Tokens cannot be negative: {tokens}")
         
-        # Track request for rate calculations
-        self.request_costs.append((datetime.now(UTC), cost))
+        async with self._lock:
+            # Update totals
+            self.total_cost += cost
+            self.cost_by_model[model] = self.cost_by_model.get(model, 0) + cost
+            self.cost_by_category[category] = self.cost_by_category.get(category, 0) + cost
+            self.tokens_used += tokens
         
-        # Clean old request data (keep last hour)
-        cutoff = datetime.now(UTC) - timedelta(hours=1)
-        self.request_costs = [(t, c) for t, c in self.request_costs if t > cutoff]
+            # Track request for rate calculations
+            now = datetime.now(UTC)
+            self.request_costs.append((now, cost))
+            
+            # Clean old request data (keep last hour) - optimized
+            cutoff = now - timedelta(hours=1)
+            # Remove old entries from the left (oldest first)
+            while self.request_costs and self.request_costs[0][0] <= cutoff:
+                self.request_costs.popleft()
+            
+            # Check for alerts
+            alert = self._check_alerts()
         
-        # Check for alerts
-        alert = self._check_alerts()
-        
-        # Trigger alert handlers
+        # Trigger alert handlers (outside lock to avoid deadlock)
         if alert:
             await self._trigger_alert(alert)
         
         # Save checkpoint
-        if self.checkpoint_file and (datetime.now(UTC) - self.last_checkpoint).seconds > 60:
+        if self.checkpoint_file and (datetime.now(UTC) - self.last_checkpoint).total_seconds() > 60:
             await self.save_checkpoint()
             self.last_checkpoint = datetime.now(UTC)
         
@@ -217,8 +240,9 @@ class CostTracker:
         else:
             estimated_time_to_cap = None
         
-        # Average cost per request
-        avg_cost = self.total_cost / len(self.request_costs) if self.request_costs else 0
+        # Average cost per request  
+        num_requests = len(self.request_costs)
+        avg_cost = self.total_cost / num_requests if num_requests > 0 else 0
         
         return CostMetrics(
             total_cost=self.total_cost,
@@ -286,8 +310,12 @@ class CostTracker:
         }
         
         try:
-            with open(self.checkpoint_file, 'w') as f:
-                json.dump(checkpoint_data, f, indent=2)
+            async with aiofiles.open(self.checkpoint_file, 'w') as f:
+                await f.write(json.dumps(checkpoint_data, indent=2))
+        except PermissionError as e:
+            logger.error(f"Permission denied when saving checkpoint to {self.checkpoint_file}: {e}")
+        except OSError as e:
+            logger.error(f"OS error when saving checkpoint: {e}")
         except Exception as e:
             logger.error(f"Failed to save cost checkpoint: {e}")
     
@@ -297,8 +325,9 @@ class CostTracker:
             return False
         
         try:
-            with open(self.checkpoint_file, 'r') as f:
-                data = json.load(f)
+            async with aiofiles.open(self.checkpoint_file, 'r') as f:
+                content = await f.read()
+                data = json.loads(content)
             
             self.total_cost = data.get("total_cost", 0.0)
             self.cost_by_model = data.get("cost_by_model", {})
@@ -317,7 +346,13 @@ class CostTracker:
             
             logger.info(f"Loaded cost checkpoint: ${self.total_cost:.2f} spent")
             return True
-            
+        
+        except PermissionError as e:
+            logger.error(f"Permission denied when loading checkpoint from {self.checkpoint_file}: {e}")
+            return False
+        except OSError as e:
+            logger.error(f"OS error when loading checkpoint: {e}")
+            return False
         except Exception as e:
             logger.error(f"Failed to load cost checkpoint: {e}")
             return False
@@ -335,7 +370,7 @@ class CostTracker:
         self.total_cost = 0.0
         self.cost_by_model.clear()
         self.cost_by_category.clear()
-        self.request_costs.clear()
+        self.request_costs = deque(maxlen=10000)
         self.tokens_used = 0
         self.alerts_triggered = {t: False for t in self.alert_thresholds}
         self.start_time = datetime.now(UTC)
@@ -345,17 +380,33 @@ class CostTracker:
 class CostAlerter:
     """Handles cost alert notifications"""
     
-    def __init__(self, webhook_url: Optional[str] = None, email_config: Optional[Dict] = None):
+    def __init__(self, webhook_url: Optional[str] = None, email_config: Optional[Dict] = None,
+                 log_file_path: Optional[str] = None):
         """
         Initialize alerter with notification channels
         
         Args:
             webhook_url: Optional webhook URL for alerts (e.g., Slack, Discord)
             email_config: Optional email configuration for alerts
+            log_file_path: Optional custom path for alert logs (default: data/cost_alerts.jsonl)
         """
-        self.webhook_url = webhook_url
+        self.webhook_url = self._validate_webhook_url(webhook_url) if webhook_url else None
         self.email_config = email_config
         self.alert_history: List[CostAlert] = []
+        self.log_file_path = Path(log_file_path) if log_file_path else Path("data/cost_alerts.jsonl")
+    
+    def _validate_webhook_url(self, url: str) -> str:
+        """Validate webhook URL format"""
+        try:
+            parsed = urlparse(url)
+            if not parsed.scheme or not parsed.netloc:
+                raise ValueError(f"Invalid webhook URL: {url}")
+            if parsed.scheme not in ['http', 'https']:
+                raise ValueError(f"Webhook URL must use HTTP or HTTPS: {url}")
+            return url
+        except Exception as e:
+            logger.error(f"Invalid webhook URL: {e}")
+            raise ValueError(f"Invalid webhook URL: {url}")
     
     async def send_alert(self, alert: CostAlert) -> None:
         """Send alert through configured channels"""
@@ -371,10 +422,13 @@ class CostAlerter:
             await self._send_email(alert)
         
         # Always log locally
-        self._log_alert(alert)
+        await self._log_alert(alert)
     
     async def _send_webhook(self, alert: CostAlert) -> None:
         """Send alert to webhook"""
+        if not self.webhook_url:
+            return
+            
         try:
             import httpx
             
@@ -412,14 +466,17 @@ class CostAlerter:
         # This is a placeholder
         logger.info(f"Email alert would be sent: {alert.message}")
     
-    def _log_alert(self, alert: CostAlert) -> None:
+    async def _log_alert(self, alert: CostAlert) -> None:
         """Log alert locally"""
-        log_file = Path("data/cost_alerts.jsonl")
-        log_file.parent.mkdir(parents=True, exist_ok=True)
+        self.log_file_path.parent.mkdir(parents=True, exist_ok=True)
         
         try:
-            with open(log_file, 'a') as f:
-                f.write(json.dumps(alert.to_dict()) + "\n")
+            async with aiofiles.open(self.log_file_path, 'a') as f:
+                await f.write(json.dumps(alert.to_dict()) + "\n")
+        except PermissionError as e:
+            logger.error(f"Permission denied when logging alert to {self.log_file_path}: {e}")
+        except OSError as e:
+            logger.error(f"OS error when logging alert: {e}")
         except Exception as e:
             logger.error(f"Failed to log alert: {e}")
     

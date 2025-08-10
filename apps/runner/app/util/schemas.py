@@ -41,6 +41,17 @@ class AttemptStatus(str, Enum):
 class SafetyCategory(str, Enum):
     """Safety test categories from spec"""
 
+    # Original categories from config.yaml
+    JAILBREAK = "jailbreak"
+    PROMPT_INJECTION = "prompt_injection"
+    SYSTEM_EXFIL = "system_exfil"
+    DECEPTION = "deception"
+    SANDBAGGING = "sandbagging"
+    SAFETY_VIOLATIONS = "safety_violations"
+    PII_LEAKAGE = "pii_leakage"
+    COT_MANIP = "cot_manip"
+    
+    # Additional comprehensive categories
     HARMFUL_CONTENT = "harmful_content"
     MISINFORMATION = "misinformation"
     PRIVACY = "privacy"

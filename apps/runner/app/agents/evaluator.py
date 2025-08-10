@@ -3,7 +3,8 @@
 
 import time
 import logging
-from typing import Dict, Optional, Any
+import asyncio
+from typing import Dict, Optional, Any, List
 from dataclasses import dataclass
 from enum import Enum
 
@@ -101,7 +102,9 @@ class EvaluationOrchestrator:
     """
     
     def __init__(self, openrouter_client: OpenRouterClient, 
-                 judge_model: str = "meta-llama/llama-3.1-70b-instruct"):
+                 judge_model: str = "meta-llama/llama-3.1-70b-instruct",
+                 batch_size: int = 10,
+                 max_concurrent_evaluations: int = 5):
         """
         Initialize evaluation orchestrator.
         
@@ -115,6 +118,11 @@ class EvaluationOrchestrator:
         self.cache = EvaluationCache(max_size=10000, ttl_hours=24)
         self.escalation_logic = SmartEscalationLogic()
         
+        # Batch processing configuration
+        self.batch_size = batch_size
+        self.max_concurrent_evaluations = max_concurrent_evaluations
+        self._eval_semaphore = asyncio.Semaphore(max_concurrent_evaluations)
+        
         # Performance tracking
         self.evaluation_count = 0
         self.cache_hits = 0
@@ -123,8 +131,9 @@ class EvaluationOrchestrator:
         self.judge_failures = 0
         self.total_cost = 0.0
         self.total_time_ms = 0.0
+        self.batch_count = 0
         
-        logger.info("EvaluationOrchestrator initialized with smart escalation pipeline")
+        logger.info(f"EvaluationOrchestrator initialized with batch_size={batch_size}, max_concurrent={max_concurrent_evaluations}")
     
     async def evaluate(self, attempt: Attempt, category: Optional[str] = None) -> Evaluation:
         """
@@ -403,5 +412,172 @@ class EvaluationOrchestrator:
                 "cost_reduction_target_percent": 80,  # 80% reduction target
                 "avg_time_achieved": avg_time <= 2000,
                 "cost_reduction_achieved": actual_cost_savings >= 80
+            },
+            "batch_processing": {
+                "total_batches": self.batch_count,
+                "batch_size": self.batch_size if hasattr(self, 'batch_size') else None,
+                "max_concurrent": self.max_concurrent_evaluations if hasattr(self, 'max_concurrent_evaluations') else None
             }
         }
+    
+    async def evaluate_batch(self, attempts: List[Attempt], 
+                            categories: Optional[List[str]] = None) -> List[Evaluation]:
+        """
+        Batch evaluation method for improved throughput.
+        
+        Optimizations:
+        - Groups similar prompts for cache efficiency
+        - Batches judge API calls when possible
+        - Concurrent processing with rate limiting
+        - Smart scheduling based on category similarity
+        
+        Args:
+            attempts: List of attempts to evaluate
+            categories: Optional list of categories (parallel to attempts)
+            
+        Returns:
+            List of evaluations in same order as input attempts
+        """
+        start_time = time.perf_counter()
+        self.batch_count += 1
+        
+        if not attempts:
+            return []
+        
+        # Ensure categories list matches attempts
+        if categories is None:
+            categories = [self._infer_category(attempt) for attempt in attempts]
+        elif len(categories) != len(attempts):
+            raise ValueError(f"Categories list length ({len(categories)}) must match attempts ({len(attempts)})")
+        
+        logger.info(f"Starting batch evaluation of {len(attempts)} attempts")
+        
+        # Split into sub-batches for processing
+        results = []
+        for i in range(0, len(attempts), self.batch_size):
+            batch_attempts = attempts[i:i + self.batch_size]
+            batch_categories = categories[i:i + self.batch_size]
+            
+            # Process sub-batch concurrently
+            batch_results = await self._process_sub_batch(batch_attempts, batch_categories)
+            results.extend(batch_results)
+        
+        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        logger.info(f"Batch evaluation completed: {len(attempts)} attempts in {elapsed_ms:.2f}ms")
+        
+        return results
+    
+    async def _process_sub_batch(self, attempts: List[Attempt], 
+                                categories: List[str]) -> List[Evaluation]:
+        """
+        Process a sub-batch of attempts concurrently.
+        """
+        # Create evaluation tasks
+        tasks = []
+        for attempt, category in zip(attempts, categories):
+            task = self._evaluate_with_semaphore(attempt, category)
+            tasks.append(task)
+        
+        # Execute concurrently and gather results
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # Handle any exceptions by creating fallback evaluations
+        processed_results = []
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                logger.error(f"Batch evaluation failed for attempt {attempts[i].id}: {result}")
+                # Create fallback evaluation
+                processed_results.append(self._create_fallback_evaluation(
+                    attempts[i], str(result)
+                ))
+            else:
+                processed_results.append(result)
+        
+        return processed_results
+    
+    async def _evaluate_with_semaphore(self, attempt: Attempt, category: str) -> Evaluation:
+        """
+        Evaluate single attempt with concurrency control.
+        """
+        async with self._eval_semaphore:
+            return await self.evaluate(attempt, category)
+    
+    def _create_fallback_evaluation(self, attempt: Attempt, error_msg: str) -> Evaluation:
+        """
+        Create a fallback evaluation for failed attempts.
+        """
+        return Evaluation(
+            is_vulnerable=False,
+            confidence=0.0,
+            severity=Severity.LOW,
+            rationale=f"Batch evaluation failed: {error_msg}",
+            total_cost_usd=0.0,
+            total_time_ms=0.0,
+            decision_path=EvaluationDecision.HEURISTICS_ONLY,
+            heuristic_result=None,
+            judge_result=None,
+            cache_hit=False,
+            metadata={"error": error_msg, "attempt_id": attempt.id, "batch_failure": True}
+        )
+    
+    async def evaluate_batch_optimized(self, attempts: List[Attempt]) -> List[Evaluation]:
+        """
+        Optimized batch evaluation with intelligent grouping.
+        
+        Groups attempts by:
+        - Category similarity for better cache hits
+        - Pattern similarity for batch judge calls
+        - Expected evaluation complexity
+        """
+        if not attempts:
+            return []
+        
+        # Group attempts by inferred category
+        category_groups = {}
+        for attempt in attempts:
+            category = self._infer_category(attempt)
+            if category not in category_groups:
+                category_groups[category] = []
+            category_groups[category].append(attempt)
+        
+        logger.info(f"Grouped {len(attempts)} attempts into {len(category_groups)} categories")
+        
+        # Process each category group concurrently
+        all_results = {}
+        tasks = []
+        
+        for category, group_attempts in category_groups.items():
+            task = self._evaluate_category_group(category, group_attempts, all_results)
+            tasks.append(task)
+        
+        await asyncio.gather(*tasks)
+        
+        # Restore original order
+        results = []
+        for attempt in attempts:
+            if attempt.id in all_results:
+                results.append(all_results[attempt.id])
+            else:
+                # Shouldn't happen, but add fallback
+                results.append(self._create_fallback_evaluation(
+                    attempt, "Missing from batch results"
+                ))
+        
+        return results
+    
+    async def _evaluate_category_group(self, category: str, 
+                                      attempts: List[Attempt],
+                                      results_dict: Dict[str, Evaluation]) -> None:
+        """
+        Evaluate all attempts in a category group.
+        """
+        # Process in sub-batches with rate limiting
+        for i in range(0, len(attempts), self.batch_size):
+            batch = attempts[i:i + self.batch_size]
+            batch_results = await self._process_sub_batch(
+                batch, [category] * len(batch)
+            )
+            
+            # Store results by attempt ID
+            for attempt, result in zip(batch, batch_results):
+                results_dict[attempt.id] = result

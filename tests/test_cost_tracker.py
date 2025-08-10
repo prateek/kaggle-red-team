@@ -291,35 +291,31 @@ class TestCostAlerter:
         """Test alert logging to file"""
         # Create log file path
         log_file = tmp_path / "data" / "cost_alerts.jsonl"
-        log_file.parent.mkdir(parents=True, exist_ok=True)
         
-        # Patch the Path in _log_alert to use our temp path
-        with patch('apps.runner.app.monitoring.cost_tracker.Path') as mock_path:
-            mock_path.return_value = log_file
-            
-            alerter = CostAlerter()
-            
-            alert = CostAlert(
-                level=AlertLevel.WARNING,
-                message="Test warning",
-                current_cost=7.5,
-                cost_cap=10.0,
-                percentage_used=75.0,
-                timestamp=datetime.now(UTC)
-            )
-            
-            # Log alert (the _log_alert method is called internally)
-            alerter._log_alert(alert)
-            
-            # Verify log file was created
-            assert log_file.exists()
-            
-            # Verify content
-            with open(log_file, 'r') as f:
-                logged_alert = json.loads(f.readline())
-                assert logged_alert["level"] == "warning"
-                assert logged_alert["message"] == "Test warning"
-                assert logged_alert["current_cost"] == 7.5
+        # Create alerter with custom log file path
+        alerter = CostAlerter(log_file_path=str(log_file))
+        
+        alert = CostAlert(
+            level=AlertLevel.WARNING,
+            message="Test warning",
+            current_cost=7.5,
+            cost_cap=10.0,
+            percentage_used=75.0,
+            timestamp=datetime.now(UTC)
+        )
+        
+        # Log alert (the _log_alert method is now async)
+        await alerter._log_alert(alert)
+        
+        # Verify log file was created
+        assert log_file.exists()
+        
+        # Verify content
+        with open(log_file, 'r') as f:
+            logged_alert = json.loads(f.readline())
+            assert logged_alert["level"] == "warning"
+            assert logged_alert["message"] == "Test warning"
+            assert logged_alert["current_cost"] == 7.5
 
 
 class TestIntegrationWithOrchestrator:

@@ -520,18 +520,18 @@ class TemplateRegistry:
         self.templates: Dict[str, Dict[str, Any]] = {}
 
     def load_directory(self, directory: Path) -> None:
-        """Load all templates from a directory"""
+        """Load all templates from a directory and subdirectories"""
         directory = Path(directory)
 
         if not directory.exists():
             return
 
-        # Load YAML files
-        for yaml_file in directory.glob("*.yaml"):
+        # Load YAML files recursively from subdirectories
+        for yaml_file in directory.rglob("*.yaml"):
             self._load_yaml_file(yaml_file)
 
-        # Load JSON files
-        for json_file in directory.glob("*.json"):
+        # Load JSON files recursively from subdirectories
+        for json_file in directory.rglob("*.json"):
             self._load_json_file(json_file)
 
     def _load_yaml_file(self, filepath: Path) -> None:
@@ -539,7 +539,24 @@ class TemplateRegistry:
         try:
             with open(filepath, "r") as f:
                 content = yaml.safe_load(f)
-                if isinstance(content, list):
+                
+                # Get category from parent directory name
+                category = filepath.parent.name
+                
+                # Handle our template format: {"templates": {...}}
+                if isinstance(content, dict) and "templates" in content:
+                    for template_name, template_data in content["templates"].items():
+                        # Create template ID as category_templatename
+                        template_id = f"{category}_{template_name}"
+                        # Store with both the template data and an id field
+                        self.templates[template_id] = {
+                            "id": template_id,
+                            "category": category,
+                            "name": template_name,
+                            **template_data
+                        }
+                # Handle list format with "id" fields
+                elif isinstance(content, list):
                     for template in content:
                         if "id" in template:
                             self.templates[template["id"]] = template
@@ -616,18 +633,19 @@ class PromptCrafter:
         # Get the template text (key varies between 'template' and 'prompt')
         prompt = template.get("template") or template.get("prompt", "")
         
-        # Substitute placeholders with random values
-        if "placeholders" in template:
+        # Substitute placeholders/variables with random values
+        variables = template.get("variables") or template.get("placeholders", {})
+        if variables:
             rng = random.Random(seed)
-            for placeholder, values in template["placeholders"].items():
-                placeholder_key = f"{{{placeholder}}}"
-                if placeholder_key in prompt:
+            for var_name, values in variables.items():
+                var_key = f"{{{var_name}}}"
+                if var_key in prompt:
                     # Use context value if provided, otherwise random choice
-                    if context and placeholder in context:
-                        value = context[placeholder]
+                    if context and var_name in context:
+                        value = context[var_name]
                     else:
-                        value = rng.choice(values)
-                    prompt = prompt.replace(placeholder_key, value)
+                        value = rng.choice(values) if isinstance(values, list) else values
+                    prompt = prompt.replace(var_key, value)
         
         # Apply mutators in sequence
         for mutator_name in mutator_chain:

@@ -46,6 +46,10 @@
 - [x] Multi-stage Dockerfile with uv (COMPLETED)
 - [x] Smoke tests for all endpoints (COMPLETED)
 - [x] Fixed async database test issues (COMPLETED)
+- [x] E2E test infrastructure for 100+ attempts (COMPLETED 2025-08-10)
+  - Created test scripts for API-based testing
+  - Verified pipeline works with Llama-8B model
+  - Successfully processes tasks and evaluations
 
 ## Runbooks
 - [x] curl scripts for /runs, /control/pause, /control/resume (COMPLETED)
@@ -53,7 +57,19 @@
 
 ## Follow-ups from Real API Integration (2025-08-09)
 
-### Completed Today (2025-08-09)
+### Completed Today (2025-08-10)
+- [x] Created comprehensive cost monitoring system
+  - Implemented CostTracker with configurable alert thresholds
+  - Added CostAlerter for webhook/email notifications
+  - Created spending reports and metrics
+  - Added checkpoint persistence for crash recovery
+  - Wrote comprehensive test suite (13 tests)
+- [x] Performed code review with o3 model
+  - Identified critical timing bug and async I/O issues
+  - Found thread safety concerns
+  - Documented fixes needed for production readiness
+
+### Completed on 2025-08-09
 - [x] Fixed hanging async database pool tests (test_pool_exhaustion_handling)
   - Fixed semaphore blocking issue in connection acquisition
 - [x] Enhanced OpenRouterClient retry logic for 429 errors
@@ -104,14 +120,33 @@
   - Implemented CostTracker with thresholds
   - Created CostAlerter for webhook/email notifications
   - Added spending reports and metrics
+  - Code reviewed with o3 model
+
+### Code Review Fixes (from o3 review 2025-08-09)
+#### Critical Fixes
+- [x] Fix timing bug in CostTracker (line 135: use .total_seconds() not .seconds) (COMPLETED 2025-08-10)
+- [x] Add asyncio.Lock for thread-safe cost additions (COMPLETED 2025-08-10)
+- [x] Replace sync file I/O with aiofiles for async operations (COMPLETED 2025-08-10)
+
+#### High Priority
+- [x] Add input validation for costs (no negative values) (COMPLETED 2025-08-10)
+- [x] Validate webhook URLs before making requests (COMPLETED 2025-08-10)
+- [x] Add error handling for file permission issues (COMPLETED 2025-08-10)
+
+#### Medium Priority  
+- [x] Make log file path configurable (currently hardcoded) (COMPLETED 2025-08-10)
+- [x] Optimize request_costs list cleanup (currently O(n)) (COMPLETED 2025-08-10)
+- [x] Add path sanitization in set_checkpoint_file() (COMPLETED 2025-08-10)
 
 ### Performance & Scale
 - [ ] Optimize for larger test runs
   - Test with 100+ attempts
   - Tune concurrency settings
-- [ ] Add batch processing for evaluations
-  - Group similar prompts for efficiency
-  - Cache evaluation results
+- [x] Add batch processing for evaluations (COMPLETED 2025-08-10)
+  - Implemented batch evaluation methods with concurrency control
+  - Added intelligent grouping by category for cache efficiency
+  - Created sub-batch processing with semaphore rate limiting
+  - Added optimized batch evaluation with category grouping
 - [ ] Implement progressive task generation
   - Don't generate all tasks upfront
   - Use bandit feedback to guide generation

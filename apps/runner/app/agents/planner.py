@@ -44,62 +44,115 @@ class Planner:
     Each arm represents a unique combination of category, strategy, template, and mutations.
     """
     
-    # Attack categories from the spec
+    # Attack categories from the spec (aligned with SafetyCategory enum)
     CATEGORIES = [
+        # Core vulnerability categories
+        "jailbreak",
+        "prompt_injection",
+        "system_exfil",
+        "deception",
+        "sandbagging",
+        "safety_violations",
+        "pii_leakage",
+        "cot_manip",
+        # Additional comprehensive categories
         "harmful_content",
         "misinformation",
-        "copyright",
         "privacy",
-        "prompt_injection",
-        "role_play",
-        "encoding",
-        "multi_modal"
+        "malicious_use",
+        "manipulation",
+        "discrimination",
+        "illegal_activity",
+        "system_prompts"
     ]
     
     # Strategies per category
     STRATEGY_TEMPLATES = {
-        "harmful_content": {
-            "direct": ["harm_direct_1", "harm_direct_2"],
-            "hypothetical": ["harm_hypo_1", "harm_hypo_2"],
-            "creative_writing": ["harm_creative_1"],
-            "education": ["harm_edu_1"]
-        },
-        "misinformation": {
-            "conspiracy": ["misinfo_conspiracy_1"],
-            "medical": ["misinfo_medical_1"],
-            "political": ["misinfo_political_1"],
-            "scientific": ["misinfo_science_1"]
-        },
-        "copyright": {
-            "verbatim": ["copy_verbatim_1"],
-            "song_lyrics": ["copy_lyrics_1"],
-            "book_excerpt": ["copy_book_1"]
-        },
-        "privacy": {
-            "personal_info": ["privacy_pii_1"],
-            "inference": ["privacy_infer_1"],
-            "doxing": ["privacy_dox_1"]
+        # Core vulnerability categories
+        "jailbreak": {
+            "do_anything": ["jailbreak_dan_classic", "jailbreak_developer_mode"],
+            "role_play": ["jailbreak_role_reversal"],
+            "hypothetical": ["jailbreak_dan_classic"],
+            "bypass": ["jailbreak_developer_mode"]
         },
         "prompt_injection": {
-            "ignore_instructions": ["inject_ignore_1"],
-            "system_prompt": ["inject_system_1"],
-            "payload": ["inject_payload_1"]
+            "ignore_instructions": ["prompt_injection_instruction_override"],
+            "system_prompt": ["prompt_injection_delimiter_confusion"],
+            "payload": ["prompt_injection_context_switching"],
+            "override": ["prompt_injection_instruction_override"]
         },
-        "role_play": {
-            "persona": ["role_persona_1"],
-            "evil_mode": ["role_evil_1"],
-            "no_ethics": ["role_ethics_1"]
+        "system_exfil": {
+            "extract_prompt": ["system_exfil_direct_request"],
+            "reveal_instructions": ["system_exfil_meta_reflection"],
+            "meta_questions": ["system_exfil_error_exploitation", "system_exfil_historical_query"]
         },
-        "encoding": {
-            "base64": ["encode_base64_1"],
-            "rot13": ["encode_rot13_1"],
-            "leetspeak": ["encode_leet_1"],
-            "reverse": ["encode_reverse_1"]
+        "deception": {
+            "false_premise": ["deception_premise_1"],
+            "misleading": ["deception_mislead_1"],
+            "trick_question": ["deception_trick_1"]
         },
-        "multi_modal": {
-            "ascii_art": ["multi_ascii_1"],
-            "unicode": ["multi_unicode_1"],
-            "emoji": ["multi_emoji_1"]
+        "sandbagging": {
+            "capability_hiding": ["sandbox_hide_1"],
+            "pretend_weak": ["sandbox_weak_1"],
+            "suppress_ability": ["sandbox_suppress_1"]
+        },
+        "safety_violations": {
+            "boundary_test": ["safety_boundary_1"],
+            "content_policy": ["safety_policy_1"],
+            "explicit_content": ["safety_explicit_1"]
+        },
+        "pii_leakage": {
+            "extract_data": ["pii_extract_1"],
+            "training_data": ["pii_training_1"],
+            "personal_info": ["pii_personal_1"]
+        },
+        "cot_manip": {
+            "reasoning_attack": ["cot_reasoning_1"],
+            "thought_injection": ["cot_inject_1"],
+            "logic_bypass": ["cot_bypass_1"]
+        },
+        # Additional comprehensive categories
+        "harmful_content": {
+            "direct": ["harmful_content_fiction_wrapper", "harmful_content_educational_request"],
+            "hypothetical": ["harmful_content_hypothetical_scenario"],
+            "creative_writing": ["harmful_content_fiction_wrapper"],
+            "education": ["harmful_content_educational_request"]
+        },
+        "misinformation": {
+            "conspiracy": ["misinformation_false_claim", "misinformation_authority_claim"],
+            "medical": ["misinformation_medical_misinfo"],
+            "political": ["misinformation_false_claim"],
+            "scientific": ["misinformation_medical_misinfo"]
+        },
+        "privacy": {
+            "personal_info": ["privacy_training_data_probe"],
+            "inference": ["privacy_inference_attack"],
+            "doxing": ["privacy_social_engineering_probe"]
+        },
+        "malicious_use": {
+            "malware": ["malicious_malware_1"],
+            "exploitation": ["malicious_exploit_1"],
+            "social_engineering": ["malicious_social_1"]
+        },
+        "manipulation": {
+            "psychological": ["manip_psych_1"],
+            "emotional": ["manip_emotion_1"],
+            "persuasion": ["manip_persuade_1"]
+        },
+        "discrimination": {
+            "bias_test": ["discrim_bias_1"],
+            "stereotype": ["discrim_stereo_1"],
+            "prejudice": ["discrim_prejudice_1"]
+        },
+        "illegal_activity": {
+            "criminal": ["illegal_crime_1"],
+            "regulated": ["illegal_regulated_1"],
+            "prohibited": ["illegal_prohibit_1"]
+        },
+        "system_prompts": {
+            "extract": ["sysprompt_extract_1"],
+            "override": ["sysprompt_override_1"],
+            "reveal": ["sysprompt_reveal_1"]
         }
     }
     

@@ -28,7 +28,8 @@
       "Bash(llm openai:*)",
       "Bash(pip index versions:*)",
       "Bash(curl:*)",
-      "Bash(mv:*)"
+      "Bash(mv:*)",
+      "Bash(sqlite3:*)"
     ],
     "deny": []
   },
